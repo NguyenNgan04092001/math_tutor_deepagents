@@ -1,0 +1,80 @@
+Hướng dẫn từng bước, giả sử bạn đã tải về và có thư mục project trên máy.
+
+Bước 1 — Kiểm tra Python
+bashpython --version
+Cần Python 3.11+. Nếu chưa có:
+macOS:
+bashbrew install python@3.11
+Windows: Tải tại https://python.org/downloads
+
+Bước 2 — Tạo virtual environment
+bashcd math_tutor_deepagents
+
+# macOS / Linux
+python3.11 -m venv venv311
+source venv311/bin/activate
+
+# Windows
+python -m venv venv311
+venv311\Scripts\activate
+Dấu hiệu thành công: thấy (venv311) ở đầu dòng terminal.
+
+Bước 3 — Cài thư viện
+bashpip install -r requirements.txt
+
+Bước 4 — Lấy API key OpenRouter (miễn phí)
+
+Vào https://openrouter.ai/keys
+Đăng ký bằng Google
+Nhấn Create Key, copy key
+
+
+Bước 5 — Tạo file .env
+Trong thư mục project, tạo file tên .env:
+bash# macOS / Linux
+echo "OPENROUTER_API_KEY=your_key_here" > .env
+
+# Windows (PowerShell)
+echo OPENROUTER_API_KEY=your_key_here > .env
+Thay your_key_here bằng key thật của bạn.
+
+Bước 6 — Kiểm tra cấu trúc thư mục
+Thư mục phải trông như này:
+math_tutor_deepagents/
+├── app.py
+├── tutor.py
+├── subagents.py
+├── student_model.py
+├── evaluation.py
+├── metrics.py
+├── report.py
+├── synthetic_sessions.py
+├── sample_questions.py
+├── requirements.txt
+├── .env                    ← bạn vừa tạo
+├── skills/
+│   └── SKILL.md
+└── pages/
+    └── eval_dashboard.py
+Nếu chưa có thư mục skills/, tạo thủ công và copy file SKILL.md vào đó.
+
+Bước 7 — Tạo dữ liệu synthetic để test evaluation
+bashpython synthetic_sessions.py
+Sẽ thấy output:
+[1/27] Strategy=A Type=weak Session=1 → 8 errors
+[2/27] Strategy=A Type=medium Session=1 → 5 errors
+...
+✓ Done. 27 sessions written to data/sessions.jsonl
+
+Bước 8 — Kiểm tra metrics
+bashpython report.py table
+Sẽ thấy bảng so sánh 3 strategies ngay trong terminal.
+
+Bước 9 — Chạy app
+bashstreamlit run app.py
+Trình duyệt tự mở tại http://localhost:8501
+Dashboard evaluation ở http://localhost:8501/eval_dashboard
+
+Nếu gặp lỗi
+Hay gặp nhất và cách fix:
+LỗiFixModuleNotFoundError: deepagentspip install deepagentsModuleNotFoundError: pandaspip install pandasOPENROUTER_API_KEY missingKiểm tra file .env có đúng tên key khôngNo module named 'pages'Đảm bảo chạy streamlit run app.py từ đúng thư mục rootskills/ not foundTạo thư mục skills/ và đặt SKILL.md vào trong

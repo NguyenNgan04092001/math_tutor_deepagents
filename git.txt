@@ -1,0 +1,78 @@
+1. Chuẩn bị (chỉ cần làm 1 lần)
+   Cài Git (nếu chưa có)
+   git --version
+   Nếu chưa có → cài:
+   xcode-select --install
+   Tạo repo trên GitHub
+   Vào GitHub
+   Bấm New repository
+   Đặt tên repo (ví dụ: my-project)
+   KHÔNG tick README (để tránh conflict)
+   Create
+   Sau đó bạn sẽ thấy URL dạng:
+   https://github.com/username/my-project.git
+2. Đẩy project lên lần đầu
+   Bước 1: vào folder project
+   cd /path/to/your/project
+   Bước 2: init git
+   git init
+   Bước 3: add toàn bộ file
+   git add .
+   Bước 4: commit
+   git commit -m "first commit"
+   Bước 5: nối với GitHub repo
+   git remote add origin https://github.com/username/my-project.git
+   Bước 6: push lên
+   git branch -M main
+   git push -u origin main
+   👉 Lần đầu sẽ yêu cầu login GitHub:
+   dùng Personal Access Token (không dùng password)
+3. Sau này sửa code → push lại
+   Workflow chuẩn:
+   git add .
+   git commit -m "mô tả thay đổi"
+   git push
+   💡 Bạn không cần làm lại remote hay init nữa.
+
+
+git remote add origin https://github.com/NguyenNgan04092001/math_tutor_deepagents_TS.git
+error: remote origin already exists.
+Lỗi này rất bình thường: repo local của bạn đã có remote tên origin rồi, nên không thể add lại.
+Đừng cố add nữa — bạn cần kiểm tra hoặc sửa remote hiện tại.
+
+1. Kiểm tra remote đang có
+git remote -v
+Nếu thấy kiểu:
+origin  https://github.com/old-user/old-repo.git (fetch)origin  https://github.com/old-user/old-repo.git (push)
+→ nghĩa là origin đang trỏ tới repo khác
+
+2. Cách sửa (khuyên dùng)
+Thay URL bằng repo bạn muốn:
+git remote set-url origin https://github.com/NguyenNgan04092001/math_tutor_deepagents_TS.git
+
+3. Hoặc xoá rồi add lại (ít gọn hơn)
+git remote remove origingit remote add origin https://github.com/NguyenNgan04092001/math_tutor_deepagents_TS.git
+
+4. Sau đó push
+git push -u origin main
+(nếu branch là master thì thay main)
+
+Một lỗi hay gặp tiếp theo
+Nếu push bị lỗi:
+error: src refspec main does not match any
+→ bạn chưa commit gì cả:
+git add .git commit -m "init"git push -u origin main
+
+Tóm lại (rất thẳng)
+
+
+remote already exists ≠ lỗi nghiêm trọng
+
+
+Bạn chỉ cần set-url, không phải add lại
+
+
+
+Nếu bạn muốn, gửi mình output của:
+git remote -vgit branch
+mình sẽ debug đúng tình trạng repo của bạn luôn.
