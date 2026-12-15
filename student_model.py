@@ -13,6 +13,7 @@ Strategy C dùng StudentModel thay vì plain text → dữ liệu có thể đo 
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 import re
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
@@ -110,6 +111,8 @@ class StudentModel:
         self.session_id = session_id or datetime.now().strftime("%Y%m%d_%H%M%S")
         self.strategy = strategy
 
+        # Hypotheses are separate from observed errors and mastery.
+        self._diagnostic_memory: list[dict] = []
         self.errors: list[ErrorRecord] = []
         self.exercises: list[ExerciseRecord] = []
         self.mastery: dict[str, MasteryLevel] = {}
@@ -122,6 +125,32 @@ class StudentModel:
         self.probe_results: list[dict] = []
 
     # ── Update methods ────────────────────────────────────────────────────────
+
+    def set_diagnostic_memory(self, records: list[dict]) -> None:
+        """Replace hypotheses without recording a mathematical error or mastery update."""
+        fields = {"diagnosis_id", "topic", "group", "label", "hypothesis",
+                  "created_turn", "active"}
+        if not isinstance(records, list):
+            raise ValueError("Diagnostic memory must be a list")
+        ids = set()
+        for record in records:
+            if not isinstance(record, dict) or set(record) != fields:
+                raise ValueError("Invalid diagnostic memory fields")
+            for key in fields - {"created_turn", "active"}:
+                if not isinstance(record[key], str) or not record[key].strip():
+                    raise ValueError(f"Invalid diagnostic memory field: {key}")
+            if type(record["created_turn"]) is not int or record["created_turn"] < 0:
+                raise ValueError("Invalid created_turn")
+            if type(record["active"]) is not bool:
+                raise ValueError("Invalid active flag")
+            if record["diagnosis_id"] in ids:
+                raise ValueError("Duplicate diagnostic ID")
+            ids.add(record["diagnosis_id"])
+        self._diagnostic_memory = deepcopy(records)
+
+    def diagnostic_snapshot(self) -> list[dict]:
+        """Return a detached snapshot of all hypotheses, including inactive ones."""
+        return deepcopy(self._diagnostic_memory)
 
     def add_error(
         self,
