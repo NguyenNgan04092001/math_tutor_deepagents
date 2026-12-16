@@ -1,6 +1,7 @@
 """One real LLM turn for connectivity/trace inspection, not research results."""
 import argparse
 import json
+from math import isfinite
 from pathlib import Path
 from threading import Event, Lock, Thread
 from time import monotonic
@@ -51,10 +52,14 @@ def main():
     parser.add_argument("--condition", choices=CONDITIONS, default="wrong_cross")
     parser.add_argument("--provider", choices=("openrouter", "groq"), default="openrouter")
     parser.add_argument("--model", default=None, help="Override the selected provider model")
+    parser.add_argument("--min-call-interval", type=float, default=0,
+                        help="Minimum seconds between model call starts within the session")
     parser.add_argument("--max-tokens", type=int, default=1024,
                         help="Maximum output tokens per model call (including reasoning)")
     parser.add_argument("--output-dir", default="results/smoke")
     args = parser.parse_args()
+    if not isfinite(args.min_call_interval) or args.min_call_interval < 0:
+        parser.error("--min-call-interval must be finite and nonnegative")
     if args.max_tokens <= 0:
         parser.error("--max-tokens must be positive")
     # Technical fixture, not a validated research scenario.
@@ -73,10 +78,11 @@ def main():
     with LiveProgress() as progress:
         progress(f"Smoke start: condition={args.condition}, provider={args.provider}, "
                  f"model={args.model or 'default'}, "
-                 f"max_tokens={args.max_tokens}")
+                 f"max_tokens={args.max_tokens}, min_call_interval={args.min_call_interval}s")
         session = ResearchTutorSession.from_model(
             scenario=scenario, condition=args.condition, model_name=args.model,
             progress=progress, max_tokens=args.max_tokens, provider=args.provider,
+            min_call_interval=args.min_call_interval,
         )
         progress("Agent initialized; invoking tutor")
         try:
@@ -87,6 +93,7 @@ def main():
     trace["requested_provider"] = args.provider
     trace["requested_model"] = args.model
     trace["requested_max_tokens"] = args.max_tokens
+    trace["requested_min_call_interval"] = args.min_call_interval
     directory = Path(args.output_dir)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (session.run_id + ".json")
