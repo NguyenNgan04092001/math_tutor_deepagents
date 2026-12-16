@@ -124,14 +124,15 @@ class ResearchTutorSession:
         self.turn_count = 0
 
     @classmethod
-    def from_model(cls, *, scenario, condition, model_name=None, progress=None):
+    def from_model(cls, *, scenario, condition, model_name=None, progress=None,
+                   max_tokens=1024):
         # Lazy imports keep unit tests independent of LLM packages/API keys.
         from deepagents import create_deep_agent
         from tutor import _get_model, ORCHESTRATOR_PROMPT
         from subagents import ALL_SUBAGENTS
 
         agent = create_deep_agent(
-            model=_get_model(model_name),
+            model=_get_model(model_name, max_tokens=max_tokens),
             system_prompt=ORCHESTRATOR_PROMPT + RESEARCH_PROMPT_SUFFIX,
             subagents=ALL_SUBAGENTS,
             debug=False,
