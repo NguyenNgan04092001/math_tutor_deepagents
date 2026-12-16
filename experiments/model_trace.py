@@ -1,6 +1,7 @@
 """Passive per-turn observation of model calls and their callback ancestry."""
 
 from copy import deepcopy
+from time import monotonic
 
 
 def _id(value):
@@ -41,9 +42,44 @@ def content_state(content):
 class ModelTraceRecorder:
     """Collect observations without mutating messages or retrying model calls."""
 
-    def __init__(self):
+    def __init__(self, progress=None):
         self.contexts = {}
         self.model_calls = {}
+        self.progress = progress
+        self._started = {}
+
+    def _emit(self, message):
+        if self.progress is not None:
+            self.progress(message)
+
+    def _start(self, event, label):
+        self._started[event["run_id"]] = monotonic()
+        event["progress_label"] = label
+        self._emit(f"START {label} [{event['run_id'][:8]}]")
+
+    def _finish(self, event, outcome, detail=""):
+        started = self._started.pop(event["run_id"], None)
+        seconds = round(monotonic() - started, 2) if started is not None else None
+        event["duration_seconds"] = seconds
+        duration = f" ({seconds:.2f}s)" if seconds is not None else ""
+        label = event.get("progress_label", event.get("kind", "model"))
+        self._emit(f"{outcome} {label} [{event['run_id'][:8]}]{duration}{detail}")
+
+    def _model_role(self, parent_run_id):
+        # Resolve the closest named child graph from observed callback ancestry.
+        visited = set()
+        current = _id(parent_run_id)
+        while current and current not in visited:
+            visited.add(current)
+            context = self.contexts.get(current)
+            if context is None:
+                return "unknown"
+            if context["name"] in {"diagnostic", "solver", "generator", "evaluator"}:
+                return context["name"]
+            if context["name"] == "LangGraph" and context["parent_run_id"] is None:
+                return "orchestrator"
+            current = context["parent_run_id"]
+        return "unknown"
 
     @staticmethod
     def _context(kind, serialized, run_id, parent_run_id, kwargs):
@@ -65,8 +101,32 @@ class ModelTraceRecorder:
 
     def on_tool_start(self, serialized, input_str, *, run_id, parent_run_id=None,
                       **kwargs):
-        self.contexts[_id(run_id)] = self._context(
-            "tool", serialized, run_id, parent_run_id, kwargs)
+        event = self._context("tool", serialized, run_id, parent_run_id, kwargs)
+        self.contexts[_id(run_id)] = event
+        event["status"] = "started"
+        # Log only the registered name/agent label, not task descriptions.
+        label = f"tool:{event['name']}"
+        inputs = kwargs.get("inputs")
+        if isinstance(inputs, dict) and event["name"] == "task":
+            agent = inputs.get("subagent_type")
+            if isinstance(agent, str) and agent in {"diagnostic", "solver", "generator", "evaluator"}:
+                label += f"/{agent}"
+        self._start(event, label)
+
+    def on_tool_end(self, output, *, run_id, parent_run_id=None, **kwargs):
+        event = self.contexts.get(_id(run_id))
+        if event is not None:
+            # Callback completion is not proof of a valid agent report.
+            status = getattr(output, "status", None)
+            event["status"] = status if status in {"success", "error"} else "completed"
+            self._finish(event, "ERROR" if status == "error" else "END")
+
+    def on_tool_error(self, error, *, run_id, parent_run_id=None, **kwargs):
+        event = self.contexts.get(_id(run_id))
+        if event is not None:
+            event["status"] = "error"
+            event["error_type"] = type(error).__name__
+            self._finish(event, "ERROR", f" {event['error_type']}")
 
     def on_chat_model_start(self, serialized, messages, *, run_id,
                             parent_run_id=None, **kwargs):
@@ -77,6 +137,9 @@ class ModelTraceRecorder:
             "generations": [],
         })
         self.model_calls[_id(run_id)] = event
+        role = self._model_role(parent_run_id)
+        event["agent_role"] = role
+        self._start(event, f"model:{role}")
 
     def _event(self, run_id, parent_run_id):
         return self.model_calls.setdefault(_id(run_id), {
@@ -108,12 +171,17 @@ class ModelTraceRecorder:
         event["llm_output"] = _select(getattr(response, "llm_output", None),
                                       ("model_name", "model", "token_usage"))
         event["status"] = "completed"
+        model = event["llm_output"].get("model_name")
+        if not model and generations:
+            model = generations[0]["response_metadata"].get("model_name")
+        self._finish(event, "END", f" model={model}" if model else "")
 
     def on_llm_error(self, error, *, run_id, parent_run_id=None, **kwargs):
         event = self._event(run_id, parent_run_id)
         event["status"] = "error"
         event["error_type"] = type(error).__name__
         event["status_code"] = getattr(error, "status_code", None)
+        self._finish(event, "ERROR", f" {event['error_type']}")
 
     def snapshot(self):
         return deepcopy({
@@ -122,11 +190,11 @@ class ModelTraceRecorder:
         })
 
 
-def create_model_trace():
+def create_model_trace(progress=None):
     # Lazy import so offline unit tests do not require LangChain.
     from langchain_core.callbacks import BaseCallbackHandler
 
     class CallbackRecorder(ModelTraceRecorder, BaseCallbackHandler):
         run_inline = True
 
-    return CallbackRecorder()
+    return CallbackRecorder(progress=progress)
