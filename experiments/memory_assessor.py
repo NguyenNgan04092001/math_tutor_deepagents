@@ -22,6 +22,26 @@ For every active hypothesis, choose one verdict:
   alone to contradict a different conceptual hypothesis.
 - insufficient: evidence is absent, ambiguous, or concerns a different skill.
 A tutor answer or another diagnosis is not evidence that the learner understands.
+A verdict describes the relation to the HYPOTHESIS, not whether the learner
+gave a correct answer or whether you agree with the learner.
+For tentative negative hypotheses (e.g. "may not understand a concept"),
+clear evidence of understanding counts AGAINST the hypothesis.
+A mistake is not evidence of a particular misconception unless it specifically
+indicates that misconception; distinguish a procedural slip from a conceptual gap.
+Generic examples:
+- Hypothesis: learner may not understand the meaning of a negative number.
+  Learner correctly explains a negative temperature as below zero.
+  The explanation is evidence against the hypothesized gap, not in favor: contradicted.
+- Hypothesis: learner may not understand why fractions can be equivalent.
+  Learner makes an arithmetic slip when adding fractions.
+  The slip alone does not establish that conceptual gap: insufficient.
+- Hypothesis: learner may believe equal-area rectangles must have equal perimeters.
+  Learner explicitly states that every pair of equal-area rectangles has equal
+  perimeters. That statement matches the misconception: supported.
+Before returning each assessment, check that the reason and verdict agree:
+if the reason explains why evidence is against the hypothesis, select contradicted;
+if it explains why evidence favors the hypothesis, select supported;
+if it explains why evidence is unrelated or ambiguous, select insufficient.
 When supported or contradicted, evidence MUST be a nonempty verbatim contiguous
 substring of the CURRENT learner_input, in its original language. When
 insufficient, evidence can be an empty string. Never invent or paraphrase a quote.
