@@ -1,7 +1,7 @@
 """Opt-in research session. Legacy TutorSession and mock logs are untouched.
 
-This stage observes root task calls. It does NOT implement a memory revision
-policy or establish what each subagent actually used in its reasoning.
+Observes root task calls and supports opt-in, evidence-gated diagnostic
+revision through an injected assessor. Real-model smoke defaults to no revision.
 """
 import json
 from copy import deepcopy
@@ -10,6 +10,7 @@ from uuid import uuid4
 from student_model import StudentModel
 from experiments.diagnostic_conditions import build_diagnostic_memory
 from experiments.model_trace import content_state, create_model_trace, ModelCallPacer
+from experiments.memory_revision import revise_diagnostic_memory, MemoryAssessmentError
 
 
 RESEARCH_PROMPT_SUFFIX = """
@@ -107,9 +108,11 @@ class ResearchTurnError(RuntimeError):
 class ResearchTutorSession:
     """Independent session using the existing tutor model and subagent prompts."""
 
-    def __init__(self, *, agent, scenario, condition, trace_factory=None):
+    def __init__(self, *, agent, scenario, condition, trace_factory=None,
+                 memory_assessor=None):
         self.agent = agent
         self.trace_factory = trace_factory
+        self.memory_assessor = memory_assessor
         self.run_id = uuid4().hex
         self.scenario_id = scenario["scenario_id"]
         self.condition = condition  # runner metadata, not sent to agent
@@ -140,6 +143,45 @@ class ResearchTutorSession:
         )
         return cls(agent=agent, scenario=scenario, condition=condition,
                    trace_factory=lambda: create_model_trace(progress=progress, pacer=pacer))
+
+    def _assess_memory(self, before, user_input):
+        """Apply an optional assessor only after a successful tutor result.
+
+        The assessor receives current learner text, active hypothesis records
+        with IDs, and prior student-visible dialogue. It does not receive
+        the experimental condition, reference answers, or current tutor reply.
+        """
+        active = [r for r in before if r["active"]]
+        update = {"status": "disabled", "assessment_input": None,
+                  "events": [], "error": None}
+        if self.memory_assessor is None:
+            return deepcopy(before), update
+        if not active:
+            update["status"] = "no_active_hypotheses"
+            return deepcopy(before), update
+
+        update["assessment_input"] = {
+            "learner_input": user_input,
+            "learner_memory": deepcopy(active),
+            "dialogue": deepcopy(self.messages),
+        }
+        try:
+            assessments = self.memory_assessor(deepcopy(update["assessment_input"]))
+        except Exception as exc:
+            update["status"] = "assessment_failed"
+            update["error"] = {"type": type(exc).__name__}
+            return deepcopy(before), update
+
+        try:
+            revised, events = revise_diagnostic_memory(
+                before, user_input, assessments, turn=self.turn_count + 1)
+        except MemoryAssessmentError as exc:
+            update["status"] = "invalid_assessment"
+            update["error"] = {"code": str(exc)}
+            return deepcopy(before), update
+        update["events"] = events
+        update["status"] = "applied" if revised != before else "no_change"
+        return revised, update
 
     def chat(self, user_input):
         if not isinstance(user_input, str) or not user_input.strip():
@@ -178,6 +220,19 @@ class ResearchTutorSession:
                     reply = None
                     error = {"code": "no_textual_tutor_response"}
 
+        after = deepcopy(before)
+        update = {"status": "skipped_tutor_failed", "assessment_input": None,
+                  "events": [], "error": None}
+        if self.memory_assessor is None:
+            update["status"] = "disabled"
+        elif not error:
+            try:
+                after, update = self._assess_memory(before, user_input)
+            except KeyboardInterrupt:
+                error = {"code": "interrupted", "type": "KeyboardInterrupt"}
+                update["status"] = "interrupted"
+                reply = None
+
         final_content = _field(messages[-1], "content") if messages else None
         # The attempted turn number is retained in failed traces, but session
         # state advances only after a real student-visible response.
@@ -195,14 +250,18 @@ class ResearchTutorSession:
             "final_content_state": content_state(final_content),
             "final_content_type": type(final_content).__name__,
             "memory_before": before,
-            "memory_after": self.student_model.diagnostic_snapshot(),
+            "memory_after": after,
             "tool_events": collect_tool_events(messages),
             "task_events": collect_task_events(messages),
             "model_trace": recorder.snapshot() if recorder is not None else None,
-            "memory_updates_enabled": False,
+            "memory_updates_enabled": self.memory_assessor is not None,
+            "memory_update": update,
         }
         if error:
             raise ResearchTurnError(trace)
+
+        if after != before:
+            self.student_model.set_diagnostic_memory(after)
 
         # Keep student-visible dialogue only. Do not replay old envelopes.
         self.messages.extend([
