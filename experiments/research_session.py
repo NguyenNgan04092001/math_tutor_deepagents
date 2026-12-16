@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from student_model import StudentModel
 from experiments.diagnostic_conditions import build_diagnostic_memory
+from experiments.model_trace import content_state, create_model_trace
 
 
 RESEARCH_PROMPT_SUFFIX = """
@@ -53,6 +54,7 @@ def collect_task_events(messages):
                 "args": deepcopy(args),
                 "status": "missing_result",
                 "output": None,
+                "output_state": "missing",
             }
             events.append(event)
             if call_id:
@@ -62,14 +64,16 @@ def collect_task_events(messages):
             if event is not None:
                 event["status"] = _field(message, "status") or "result_observed"
                 event["output"] = deepcopy(_field(message, "content"))
+                event["output_state"] = content_state(event["output"])
     return events
 
 
 class ResearchTutorSession:
     """Independent session using the existing tutor model and subagent prompts."""
 
-    def __init__(self, *, agent, scenario, condition):
+    def __init__(self, *, agent, scenario, condition, trace_factory=None):
         self.agent = agent
+        self.trace_factory = trace_factory
         self.run_id = uuid4().hex
         self.scenario_id = scenario["scenario_id"]
         self.condition = condition  # runner metadata, not sent to agent
@@ -96,7 +100,8 @@ class ResearchTutorSession:
             subagents=ALL_SUBAGENTS,
             debug=False,
         )
-        return cls(agent=agent, scenario=scenario, condition=condition)
+        return cls(agent=agent, scenario=scenario, condition=condition,
+                   trace_factory=create_model_trace)
 
     def chat(self, user_input):
         if not isinstance(user_input, str) or not user_input.strip():
@@ -107,7 +112,12 @@ class ResearchTutorSession:
             "learner_memory": [r for r in before if r["active"]],
         }, ensure_ascii=False, sort_keys=True)
         request = deepcopy(self.messages) + [{"role": "user", "content": envelope}]
-        result = self.agent.invoke({"messages": request})
+        recorder = self.trace_factory() if self.trace_factory else None
+        if recorder is None:
+            result = self.agent.invoke({"messages": request})
+        else:
+            result = self.agent.invoke({"messages": request},
+                                       config={"callbacks": [recorder]})
         messages = result.get("messages") or []
         if not messages or _kind(messages[-1]) not in {"ai", "assistant"}:
             raise RuntimeError("No final assistant message")
@@ -138,5 +148,6 @@ class ResearchTutorSession:
             "memory_before": before,
             "memory_after": self.student_model.diagnostic_snapshot(),
             "task_events": collect_task_events(messages),
+            "model_trace": recorder.snapshot() if recorder is not None else None,
             "memory_updates_enabled": False,
         }
