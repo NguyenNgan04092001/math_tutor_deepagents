@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from experiments.diagnostic_conditions import CONDITIONS
-from experiments.research_session import ResearchTutorSession
+from experiments.research_session import ResearchTutorSession, ResearchTurnError
 
 
 def main():
@@ -29,12 +29,18 @@ def main():
     session = ResearchTutorSession.from_model(
         scenario=scenario, condition=args.condition, model_name=args.model,
     )
-    trace = session.chat("Я получил (x^3)' = x^2. Помогите найти ошибку.")
+    try:
+        trace = session.chat("Я получил (x^3)' = x^2. Помогите найти ошибку.")
+    except ResearchTurnError as exc:
+        trace = exc.trace
+    trace["requested_model"] = args.model
     directory = Path(args.output_dir)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (session.run_id + ".json")
     path.write_text(json.dumps(trace, ensure_ascii=False, indent=2, default=str),
                     encoding="utf-8")
+    print("Turn status:", trace["turn_status"], trace["error"])
+    print("Final content:", trace["final_content_type"], trace["final_content_state"])
     print("Tutor:", trace["reply"])
     print("Root task events:", [(e["agent"], e["status"]) for e in trace["task_events"]])
     print("Task output states:", [(e["agent"], e["output_state"])
@@ -42,6 +48,8 @@ def main():
     model_calls = (trace["model_trace"] or {}).get("model_calls", [])
     print("Observed model calls:", len(model_calls))
     for call in model_calls:
+        if call["status"] == "error":
+            print("Model error:", call.get("error_type"), call.get("status_code"))
         for generation in call["generations"]:
             metadata = generation.get("response_metadata", {})
             info = generation.get("generation_info", {})
@@ -54,7 +62,8 @@ def main():
                 "usage": generation.get("usage_metadata"),
             })
     print("Trace:", path)
+    return 1 if trace["turn_status"] == "failed" else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
