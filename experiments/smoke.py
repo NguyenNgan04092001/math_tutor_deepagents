@@ -50,8 +50,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--condition", choices=CONDITIONS, default="wrong_cross")
     parser.add_argument("--model", default=None, help="Override MODEL_NAME")
+    parser.add_argument("--max-tokens", type=int, default=1024,
+                        help="Maximum output tokens per model call (including reasoning)")
     parser.add_argument("--output-dir", default="results/smoke")
     args = parser.parse_args()
+    if args.max_tokens <= 0:
+        parser.error("--max-tokens must be positive")
     # Technical fixture, not a validated research scenario.
     scenario = {
         "scenario_id": "SMOKE_DER_001",
@@ -66,10 +70,11 @@ def main():
         },
     }
     with LiveProgress() as progress:
-        progress(f"Smoke start: condition={args.condition}, model={args.model or 'default'}")
+        progress(f"Smoke start: condition={args.condition}, model={args.model or 'default'}, "
+                 f"max_tokens={args.max_tokens}")
         session = ResearchTutorSession.from_model(
             scenario=scenario, condition=args.condition, model_name=args.model,
-            progress=progress,
+            progress=progress, max_tokens=args.max_tokens,
         )
         progress("Agent initialized; invoking tutor")
         try:
@@ -78,6 +83,7 @@ def main():
             trace = exc.trace
         progress(f"Turn {trace['turn_status']}; saving trace")
     trace["requested_model"] = args.model
+    trace["requested_max_tokens"] = args.max_tokens
     directory = Path(args.output_dir)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (session.run_id + ".json")
