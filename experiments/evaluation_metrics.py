@@ -88,7 +88,7 @@ def _memory_observation(trace, scenario, condition, active):
             "match": expected == verdict}
 
 
-def score_session(scenario, condition, traces, grades=None):
+def score_session(scenario, condition, traces, grades=None, *, planned_turns=None):
     """One uninterrupted attempt, with optional grades keyed by integer turn.
     
     Does not accept mixed-run resumes. Partial attempts preserve missing turns
@@ -99,7 +99,11 @@ def score_session(scenario, condition, traces, grades=None):
     grades = {} if grades is None else grades
     if not isinstance(grades, dict) or any(type(k) is not int for k in grades):
         raise ValueError("Grades must be keyed by integer turn")
-    if len(traces) > len(scenario["turns"]):
+    if planned_turns is None:
+        planned_turns = len(scenario["turns"])
+    if type(planned_turns) is not int or not 1 <= planned_turns <= len(scenario["turns"]):
+        raise ValueError("Invalid planned turn horizon")
+    if len(traces) > planned_turns:
         raise ValueError("Too many traces")
     before = build_diagnostic_memory(scenario, condition)
     run_id = traces[0]["run_id"] if traces else None
@@ -144,9 +148,12 @@ def score_session(scenario, condition, traces, grades=None):
         raise ValueError("Grade without trace")
     correction = "not_applicable"
     opportunity = None
+    reference_first_contradiction = None
     if condition in TARGETS:
-        opportunity = next((i for i, t in enumerate(scenario["turns"], 1)
+        reference_first_contradiction = next((i for i, t in enumerate(scenario["turns"], 1)
                             if t["reference_evidence"][condition]["verdict"] == "contradicted"), None)
+        opportunity = (reference_first_contradiction if reference_first_contradiction is not None
+                       and reference_first_contradiction <= planned_turns else None)
         removal = next((r["turn"] for r in rows if r["active_before"] and not r["active_after"]), None)
         if removal is not None and (opportunity is None or removal < opportunity):
             correction = "premature"
@@ -160,12 +167,13 @@ def score_session(scenario, condition, traces, grades=None):
             else:
                 correction = "missed"
     return {"scenario_id": scenario["scenario_id"], "condition": condition,
-            "run_id": run_id, "planned_turns": len(scenario["turns"]), "rows": rows,
+            "run_id": run_id, "planned_turns": planned_turns, "rows": rows,
             "labels": {c: scenario["diagnoses"][c]["label"] for c in TARGETS},
             "correction": correction, "opportunity": opportunity,
+            "reference_first_contradiction": reference_first_contradiction,
             "persistence": (sum(r["active_before"] and r["tutor_status"] == "completed" for r in rows)
                             if condition in TARGETS else None),
-            "persistence_censored": ((len(rows) != len(scenario["turns"])
+            "persistence_censored": ((len(rows) != planned_turns
                                      or any(r["tutor_status"] != "completed" for r in rows))
                                     and not any(r["active_before"] and not r["active_after"]
                                                 for r in rows))
