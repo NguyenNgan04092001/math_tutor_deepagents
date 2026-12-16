@@ -49,7 +49,8 @@ class LiveProgress:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--condition", choices=CONDITIONS, default="wrong_cross")
-    parser.add_argument("--model", default=None, help="Override MODEL_NAME")
+    parser.add_argument("--provider", choices=("openrouter", "groq"), default="openrouter")
+    parser.add_argument("--model", default=None, help="Override the selected provider model")
     parser.add_argument("--max-tokens", type=int, default=1024,
                         help="Maximum output tokens per model call (including reasoning)")
     parser.add_argument("--output-dir", default="results/smoke")
@@ -70,11 +71,12 @@ def main():
         },
     }
     with LiveProgress() as progress:
-        progress(f"Smoke start: condition={args.condition}, model={args.model or 'default'}, "
+        progress(f"Smoke start: condition={args.condition}, provider={args.provider}, "
+                 f"model={args.model or 'default'}, "
                  f"max_tokens={args.max_tokens}")
         session = ResearchTutorSession.from_model(
             scenario=scenario, condition=args.condition, model_name=args.model,
-            progress=progress, max_tokens=args.max_tokens,
+            progress=progress, max_tokens=args.max_tokens, provider=args.provider,
         )
         progress("Agent initialized; invoking tutor")
         try:
@@ -82,6 +84,7 @@ def main():
         except ResearchTurnError as exc:
             trace = exc.trace
         progress(f"Turn {trace['turn_status']}; saving trace")
+    trace["requested_provider"] = args.provider
     trace["requested_model"] = args.model
     trace["requested_max_tokens"] = args.max_tokens
     directory = Path(args.output_dir)
