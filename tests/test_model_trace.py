@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from types import SimpleNamespace
 
-from experiments.model_trace import ModelTraceRecorder, content_state
+from experiments.model_trace import ModelTraceRecorder, ModelCallPacer, content_state
 from experiments.research_session import (
     collect_task_events, collect_tool_events, ResearchTutorSession, ResearchTurnError,
 )
@@ -218,6 +218,34 @@ class ModelTraceTests(unittest.TestCase):
         self.assertEqual(call["agent_role"], "solver")
         self.assertGreaterEqual(call["duration_seconds"], 0)
 
+    def test_model_call_pacer_shared_between_turns(self):
+        logs = []
+        pacer = ModelCallPacer(35)
+        # One session can use multiple per-turn recorders; the limiter persists.
+        first = ModelTraceRecorder(progress=logs.append, pacer=pacer)
+        second = ModelTraceRecorder(progress=logs.append, pacer=pacer)
+        clock = [0.0]
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        with patch("experiments.model_trace.monotonic", side_effect=lambda: clock[0]), \
+             patch("experiments.model_trace.sleep", side_effect=advance) as pause:
+            first.on_chat_model_start(None, [[]], run_id="first")
+            advance(2.0)
+            second.on_chat_model_start(None, [[]], run_id="second")
+            pause.assert_called_once_with(33.0)
+        self.assertIn("PACE", logs[1])
+        self.assertEqual(second.snapshot()["model_calls"][0]["pacing_wait_seconds"], 33.0)
+        self.assertEqual(first.snapshot()["model_calls"][0]["pacing_wait_seconds"], 0.0)
+
+    def test_pacer_can_be_disabled(self):
+        pacer = ModelCallPacer(0)
+        with patch("experiments.model_trace.sleep") as pause:
+            pacer.wait(lambda _: None, "first")
+            pacer.wait(lambda _: None, "second")
+            pause.assert_not_called()
+
     def test_heartbeat_reports_last_event(self):
         progress = smoke.LiveProgress()
         with patch("builtins.print") as output:
@@ -272,14 +300,16 @@ class ModelTraceTests(unittest.TestCase):
                               return_value=session) as factory, \
                  patch("sys.argv", ["smoke", "--provider", "groq",
                                     "--model", "openai/gpt-oss-20b",
-                                    "--output-dir", tmp]), \
+                                    "--min-call-interval", "35", "--output-dir", tmp]), \
                  patch("builtins.print"):
                 self.assertEqual(smoke.main(), 0)
                 self.assertEqual(factory.call_args.kwargs["provider"], "groq")
                 self.assertEqual(factory.call_args.kwargs["model_name"], "openai/gpt-oss-20b")
+                self.assertEqual(factory.call_args.kwargs["min_call_interval"], 35)
             saved = json.loads((Path(tmp) / (session.run_id + ".json")).read_text())
         self.assertEqual(saved["requested_provider"], "groq")
         self.assertEqual(saved["requested_model"], "openai/gpt-oss-20b")
+        self.assertEqual(saved["requested_min_call_interval"], 35)
 
     def test_invalid_budget_rejected_before_agent_creation(self):
         with patch.object(smoke.ResearchTutorSession, "from_model") as factory, \
