@@ -151,7 +151,8 @@ class ResearchTutorSession:
         )
         return cls(agent=agent, scenario=scenario, condition=condition,
                    trace_factory=lambda: create_model_trace(progress=progress, pacer=pacer),
-                   memory_assessor_factory=(lambda recorder: ModelMemoryAssessor(model, recorder))
+                   memory_assessor_factory=(lambda recorder: ModelMemoryAssessor(
+                       model, recorder, json_mode=provider == "groq"))
                    if enable_memory_updates else None)
 
     def _assess_memory(self, before, user_input, recorder=None):
