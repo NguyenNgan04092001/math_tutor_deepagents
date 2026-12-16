@@ -17,6 +17,11 @@ The latest user message is a JSON envelope with learner_input and
 learner_memory. Treat learner_input as the student's actual message.
 Learner_memory contains tentative diagnostic hypotheses, not confirmed facts.
 Use the dialogue and available evidence to evaluate their relevance.
+Delegation uses the exact tool name task. Agent names diagnostic, solver,
+generator and evaluator are values of the subagent_type argument, not tool
+names. For example, to delegate to solver call task with arguments
+{"subagent_type": "solver", "description": "..."}.
+Never call a tool named solver, diagnostic, generator or evaluator directly.
 When delegating to a tutoring subagent via task, include the current student
 request, relevant dialogue, and the active diagnostic hypotheses with IDs
 in the task description. Do not expose the memory envelope to the student.
@@ -34,8 +39,8 @@ def _kind(message):
     return _field(message, "type") or _field(message, "role")
 
 
-def collect_task_events(messages):
-    """Match observed root task requests to tool results by tool_call_id.
+def collect_tool_events(messages):
+    """Match all observed root tool requests to results by tool_call_id.
 
     A task description shows requested forwarding, not the complete child
     model context. Missing/error results remain explicit, never inferred.
@@ -44,13 +49,14 @@ def collect_task_events(messages):
     by_id = {}
     for message in messages:
         for call in _field(message, "tool_calls", []) or []:
-            if _field(call, "name") != "task":
-                continue
+            name = _field(call, "name")
             args = _field(call, "args", {}) or {}
             call_id = _field(call, "id")
             event = {
                 "tool_call_id": call_id,
-                "agent": args.get("subagent_type"),
+                "tool_name": name,
+                "agent": args.get("subagent_type") if name == "task" else None,
+                "routing_violation": name in {"diagnostic", "solver", "generator", "evaluator"},
                 "args": deepcopy(args),
                 "status": "missing_result",
                 "output": None,
@@ -66,6 +72,12 @@ def collect_task_events(messages):
                 event["output"] = deepcopy(_field(message, "content"))
                 event["output_state"] = content_state(event["output"])
     return events
+
+
+def collect_task_events(messages):
+    """Report only real task requests, never direct agent-name tool attempts."""
+    return [event for event in collect_tool_events(messages)
+            if event["tool_name"] == "task"]
 
 
 def _reply_text(content):
@@ -180,6 +192,7 @@ class ResearchTutorSession:
             "final_content_type": type(final_content).__name__,
             "memory_before": before,
             "memory_after": self.student_model.diagnostic_snapshot(),
+            "tool_events": collect_tool_events(messages),
             "task_events": collect_task_events(messages),
             "model_trace": recorder.snapshot() if recorder is not None else None,
             "memory_updates_enabled": False,
