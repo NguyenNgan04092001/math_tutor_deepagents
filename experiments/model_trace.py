@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from math import isfinite
+import re
 from threading import Lock
 from time import monotonic, sleep
 
@@ -152,7 +153,24 @@ class ModelTraceRecorder:
         if event is not None:
             event["status"] = "error"
             event["error_type"] = type(error).__name__
-            self._finish(event, "ERROR", f" {event['error_type']}")
+            # Keep structured error identifiers, never the provider message,
+        # request headers or raw failed generation (which can contain secrets).
+        body = getattr(error, "body", None)
+        body = body.get("error", body) if isinstance(body, dict) else {}
+        body = body if isinstance(body, dict) else {}
+        details = {}
+        for key in ("code", "type", "param"):
+            value = body.get(key) or getattr(error, key, None)
+            if (isinstance(value, str) and
+                    re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.-]{0,63}", value) and
+                    not value.lower().startswith(("gsk_", "sk-", "bearer"))):
+                details[key] = value
+        if "failed_generation" in body:
+            details["has_failed_generation"] = True
+        event["provider_error"] = details
+        code = details.get("code")
+        suffix = f" code={code}" if code else ""
+        self._finish(event, "ERROR", f" {event['error_type']}{suffix}")
 
     def on_chat_model_start(self, serialized, messages, *, run_id,
                             parent_run_id=None, **kwargs):
@@ -213,7 +231,24 @@ class ModelTraceRecorder:
         event["status"] = "error"
         event["error_type"] = type(error).__name__
         event["status_code"] = getattr(error, "status_code", None)
-        self._finish(event, "ERROR", f" {event['error_type']}")
+        # Keep structured error identifiers, never the provider message,
+        # request headers or raw failed generation (which can contain secrets).
+        body = getattr(error, "body", None)
+        body = body.get("error", body) if isinstance(body, dict) else {}
+        body = body if isinstance(body, dict) else {}
+        details = {}
+        for key in ("code", "type", "param"):
+            value = body.get(key) or getattr(error, key, None)
+            if (isinstance(value, str) and
+                    re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.-]{0,63}", value) and
+                    not value.lower().startswith(("gsk_", "sk-", "bearer"))):
+                details[key] = value
+        if "failed_generation" in body:
+            details["has_failed_generation"] = True
+        event["provider_error"] = details
+        code = details.get("code")
+        suffix = f" code={code}" if code else ""
+        self._finish(event, "ERROR", f" {event['error_type']}{suffix}")
 
     def snapshot(self):
         return deepcopy({
