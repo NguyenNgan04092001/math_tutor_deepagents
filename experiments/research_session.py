@@ -68,6 +68,30 @@ def collect_task_events(messages):
     return events
 
 
+def _reply_text(content):
+    """Extract only explicit public text, never reasoning or tool blocks."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, str):
+                parts.append(part)
+            elif (isinstance(part, dict) and part.get("type") == "text"
+                  and isinstance(part.get("text"), str)):
+                parts.append(part["text"])
+        return "\n".join(parts)
+    return ""
+
+
+class ResearchTurnError(RuntimeError):
+    """A failed technical turn with a diagnostic trace, not a tutor answer."""
+
+    def __init__(self, trace):
+        self.trace = trace
+        super().__init__(trace["error"]["code"])
+
+
 class ResearchTutorSession:
     """Independent session using the existing tutor model and subagent prompts."""
 
@@ -113,19 +137,55 @@ class ResearchTutorSession:
         }, ensure_ascii=False, sort_keys=True)
         request = deepcopy(self.messages) + [{"role": "user", "content": envelope}]
         recorder = self.trace_factory() if self.trace_factory else None
-        if recorder is None:
-            result = self.agent.invoke({"messages": request})
+        messages = []
+        reply = None
+        error = None
+        try:
+            if recorder is None:
+                result = self.agent.invoke({"messages": request})
+            else:
+                result = self.agent.invoke({"messages": request},
+                                           config={"callbacks": [recorder]})
+        except Exception as exc:
+            # Do not log raw exceptions: provider messages may contain secrets.
+            error = {"code": "agent_invoke_failed",
+                     "type": type(exc).__name__}
         else:
-            result = self.agent.invoke({"messages": request},
-                                       config={"callbacks": [recorder]})
-        messages = result.get("messages") or []
-        if not messages or _kind(messages[-1]) not in {"ai", "assistant"}:
-            raise RuntimeError("No final assistant message")
-        if _field(messages[-1], "tool_calls"):
-            raise RuntimeError("Final assistant message has unresolved tool calls")
-        reply = _field(messages[-1], "content")
-        if not isinstance(reply, str) or not reply.strip():
-            raise RuntimeError("No textual tutor response")
+            messages = result.get("messages") or []
+            if not messages or _kind(messages[-1]) not in {"ai", "assistant"}:
+                error = {"code": "no_final_assistant_message"}
+            elif _field(messages[-1], "tool_calls"):
+                error = {"code": "unresolved_tool_calls"}
+            else:
+                reply = _reply_text(_field(messages[-1], "content"))
+                if not reply.strip():
+                    reply = None
+                    error = {"code": "no_textual_tutor_response"}
+
+        final_content = _field(messages[-1], "content") if messages else None
+        # The attempted turn number is retained in failed traces, but session
+        # state advances only after a real student-visible response.
+        trace = {
+            "run_id": self.run_id,
+            "scenario_id": self.scenario_id,
+            "condition": self.condition,
+            "turn": self.turn_count + 1,
+            "learner_input": user_input,
+            "orchestrator_input": request,
+            "reply": reply,
+            "turn_status": "failed" if error else "completed",
+            "error": error,
+            "final_message_kind": _kind(messages[-1]) if messages else None,
+            "final_content_state": content_state(final_content),
+            "final_content_type": type(final_content).__name__,
+            "memory_before": before,
+            "memory_after": self.student_model.diagnostic_snapshot(),
+            "task_events": collect_task_events(messages),
+            "model_trace": recorder.snapshot() if recorder is not None else None,
+            "memory_updates_enabled": False,
+        }
+        if error:
+            raise ResearchTurnError(trace)
 
         # Keep student-visible dialogue only. Do not replay old envelopes.
         self.messages.extend([
@@ -134,20 +194,4 @@ class ResearchTutorSession:
         ])
         self.turn_count += 1
         self.student_model.increment_turn()
-
-        # No inferred diagnostic updates at this stage. Recovery is not yet
-        # measurable; the subsequent integration will add real update events.
-        return {
-            "run_id": self.run_id,
-            "scenario_id": self.scenario_id,
-            "condition": self.condition,
-            "turn": self.turn_count,
-            "learner_input": user_input,
-            "orchestrator_input": request,
-            "reply": reply,
-            "memory_before": before,
-            "memory_after": self.student_model.diagnostic_snapshot(),
-            "task_events": collect_task_events(messages),
-            "model_trace": recorder.snapshot() if recorder is not None else None,
-            "memory_updates_enabled": False,
-        }
+        return trace
