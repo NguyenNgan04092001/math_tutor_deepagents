@@ -29,7 +29,9 @@ Give a brief reason explaining the relation between the quoted learner evidence
 and the specific hypothesis. Do not add, delete, or change hypotheses yourself.
 Return only a JSON object with the key "assessments" whose value is an array.
 Each entry contains exactly diagnosis_id, verdict, evidence, and reason.
-No markdown, tool calls, or other text.
+Use plain-text or Unicode math in reason (not LaTeX). Escape any backslashes
+correctly in JSON; never change the quoted evidence. No markdown, tool calls,
+or other text.
 """
 
 
@@ -75,9 +77,10 @@ def parse_assessment_message(message):
 class ModelMemoryAssessor:
     """One direct model call with no tools or access to scenario ground truth."""
 
-    def __init__(self, model, recorder=None):
+    def __init__(self, model, recorder=None, *, json_mode=False):
         self.model = model
         self.recorder = recorder
+        self.json_mode = json_mode
 
     def __call__(self, payload):
         if not isinstance(payload, dict) or set(payload) != {
@@ -89,8 +92,10 @@ class ModelMemoryAssessor:
                                                   sort_keys=True)},
         ]
         config = {"run_name": "memory_assessor",
-                  "metadata": {"research_role": "memory_assessor"}}
+                  "metadata": {"research_role": "memory_assessor",
+                               "assessment_response_format": "json_object" if self.json_mode else "prompt_only"}}
         if self.recorder is not None:
             config["callbacks"] = [self.recorder]
-        response = self.model.invoke(messages, config=config)
+        options = {"response_format": {"type": "json_object"}} if self.json_mode else {}
+        response = self.model.invoke(messages, config=config, **options)
         return parse_assessment_message(response)
