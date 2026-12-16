@@ -66,3 +66,24 @@ semantically correct. No API credentials, model calls, or paid usage needed.
 
 Before formal experiments: review cases/labels, agree on scoring rubric,
 pilot, then freeze a separate test split and experimental protocol.
+
+### Author semantic review (2026-12-16)
+
+A second author pass checked all 12 reference solutions and the intended
+relations. DEV-C02 now explicitly specifies a fair die; DEV-C03's second
+turn uses another function so it does not accidentally supply a counterexample
+to the target misconception while labeled insufficient. The final turn gives
+the explicit counterexample and precise zero-derivative-on-an-interval theorem.
+DEV-P02 and DEV-R02 use more precise, self-contained evidence quotes.
+No verdict counts changed.
+
+Operational convention: **contradicted** means the current learner message
+gives direct, relevant demonstration against the tentative hypothesis in this
+task (e.g. correct reasoning with an explicit explanation). This is sufficient
+to deactivate a hypothesis under the experimental policy; it is not proof
+that a learner can never make that mistake again. **Insufficient** includes
+correct but isolated computations without enough explanatory evidence, and
+evidence concerning another skill. The reference label is a human-reviewable
+author judgment, not a deduction from the output string alone. An independent
+reviewer may reasonably disagree on ambiguous cases; keep this development
+split separate and resolve such criteria before the official test split.
