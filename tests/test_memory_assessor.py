@@ -93,6 +93,26 @@ class AssessorTests(unittest.TestCase):
         self.assertEqual(kwargs["config"]["metadata"]["research_role"], "memory_assessor")
         with self.assertRaises(MemoryAssessmentError):
             assessor(dict(payload, condition="wrong_cross"))
+        self.assertNotIn("response_format", kwargs)
+        self.assertEqual(kwargs["config"]["metadata"]["assessment_response_format"], "prompt_only")
+
+    def test_groq_json_mode_is_requested_without_changing_payload(self):
+        model = Mock()
+        model.invoke.return_value = response(proposal("insufficient"))
+        payload = {"learner_input": "Question", "learner_memory": [], "dialogue": []}
+        assessor = ModelMemoryAssessor(model, json_mode=True)
+        assessor(payload)
+        args, kwargs = model.invoke.call_args
+        self.assertEqual(kwargs["response_format"], {"type": "json_object"})
+        self.assertEqual(kwargs["config"]["metadata"]["assessment_response_format"], "json_object")
+        self.assertEqual(json.loads(args[0][1]["content"]), payload)
+
+    def test_invalid_latex_escape_rejected_but_valid_json_preserves_evidence(self):
+        malformed = r'{"assessments":[{"diagnosis_id":"initial-diagnosis","verdict":"supported","evidence":"x^3","reason":"Missing factor in \(x^3\)."}]}'
+        with self.assertRaisesRegex(MemoryAssessmentError, "assessment_invalid_json"):
+            parse_assessment_message(response(content=malformed))
+        correct = proposal("supported", r"\(x^3\)")
+        self.assertEqual(parse_assessment_message(response(correct)), correct["assessments"])
 
     def test_multiturn_assessor_factory_and_trace_ids(self):
         quote = "Производная функции в точке — это мгновенная скорость изменения функции"
@@ -138,6 +158,7 @@ class AssessorTests(unittest.TestCase):
                 self.assertEqual(memory_smoke.main(), 0)
             saved = json.loads((Path(tmp) / (session.run_id + ".json")).read_text())
         self.assertTrue(saved["tutor_is_scripted"])
+        self.assertEqual(saved["assessor_response_format"], "json_object")
         self.assertEqual(saved["purpose"], "technical_memory_smoke_not_research_data")
         self.assertEqual(len(saved["turns"]), 3)
         self.assertEqual(saved["turns"][2]["memory_update"]["status"], "no_active_hypotheses")
