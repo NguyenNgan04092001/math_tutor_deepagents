@@ -177,6 +177,43 @@ class AssessorTests(unittest.TestCase):
         self.assertEqual(saved["turns"][0]["memory_update"]["status"], "no_change")
         self.assertEqual(saved["turns"][1]["memory_update"]["status"], "invalid_assessment")
 
+    def test_resume_full_smoke_preserves_prefix_and_source(self):
+        original = make_session(CallbackModel([
+            response(proposal("insufficient")), response(content="bad JSON")
+        ]))
+        quote = "Производная функции в точке — это мгновенная скорость изменения функции"
+        resumed = make_session(CallbackModel([response(proposal("contradicted", quote))]))
+        # Fake tutor for the full-mode wiring test; live models are not called.
+        resumed.agent.turn = 1
+        with TemporaryDirectory() as tmp:
+            args = ["memory_smoke", "--model", "fake", "--mode", "full", "--output-dir", tmp]
+            with patch.object(memory_smoke, "_make_session", return_value=original), \
+                 patch("sys.argv", args), patch("builtins.print"):
+                self.assertEqual(memory_smoke.main(), 1)
+            source = Path(tmp) / (original.run_id + ".json")
+            before = source.read_bytes()
+            # A different model must not be resumed.
+            with patch.object(memory_smoke, "_make_session", return_value=resumed), \
+                 patch("sys.argv", args + ["--model", "different", "--resume-from", str(source)]), \
+                 patch("sys.stderr"), patch("builtins.print"):
+                with self.assertRaises(SystemExit):
+                    memory_smoke.main()
+            self.assertEqual(resumed.turn_count, 0)
+            with patch.object(memory_smoke, "_make_session", return_value=resumed), \
+                 patch("sys.argv", args + ["--resume-from", str(source)]), patch("builtins.print"):
+                self.assertEqual(memory_smoke.main(), 0)
+            saved = json.loads((Path(tmp) / (resumed.run_id + ".json")).read_text())
+            self.assertEqual(source.read_bytes(), before)
+        self.assertEqual(saved["resumed_from"]["completed_turns"], 1)
+        self.assertEqual(saved["turns"][0], json.loads(before)["turns"][0])
+        self.assertEqual(saved["turns"][1]["turn"], 2)
+        self.assertEqual(saved["turns"][1]["run_id"], resumed.run_id)
+        self.assertEqual(saved["turns"][1]["memory_update"]["status"], "applied")
+        self.assertEqual(saved["turns"][2]["memory_update"]["status"], "no_active_hypotheses")
+        self.assertEqual(resumed.student_model.turn_count, 3)
+        self.assertEqual(len(resumed.agent.replies), 3)
+        self.assertEqual(len(resumed.messages), 6)
+
     def test_full_mode_enables_memory_in_real_factory(self):
         args = SimpleNamespace(mode="full", model="fake", max_tokens=2048,
                                provider="groq", min_call_interval=35)
