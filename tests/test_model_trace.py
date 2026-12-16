@@ -94,6 +94,23 @@ class ModelTraceTests(unittest.TestCase):
         self.assertIsNone(event["input_messages"])
         self.assertNotIn("private details", str(event))
 
+    def test_provider_error_identifiers_without_raw_payload(self):
+        class ProviderError(Exception):
+            status_code = 400
+            body = {"error": {"code": "tool_use_failed", "type": "invalid_request_error",
+                              "param": "messages", "message": "secret message",
+                              "failed_generation": "secret generated content"}}
+
+        recorder = ModelTraceRecorder()
+        recorder.on_llm_error(ProviderError("secret details"), run_id="failed")
+        event, = recorder.snapshot()["model_calls"]
+        self.assertEqual(event["status_code"], 400)
+        self.assertEqual(event["provider_error"], {
+            "code": "tool_use_failed", "type": "invalid_request_error",
+            "param": "messages", "has_failed_generation": True,
+        })
+        self.assertNotIn("secret", str(event))
+
     def test_per_turn_callback_isolation(self):
         class CallbackAgent(FakeAgent):
             def invoke(self, payload, config):
