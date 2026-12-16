@@ -264,6 +264,23 @@ class ModelTraceTests(unittest.TestCase):
             saved = json.loads((Path(tmp) / (session.run_id + ".json")).read_text())
         self.assertEqual(saved["requested_max_tokens"], 4096)
 
+    def test_groq_provider_option_is_forwarded_and_saved(self):
+        session = ResearchTutorSession(agent=FakeAgent(),
+                                       scenario=scenario(), condition="wrong_cross")
+        with TemporaryDirectory() as tmp:
+            with patch.object(smoke.ResearchTutorSession, "from_model",
+                              return_value=session) as factory, \
+                 patch("sys.argv", ["smoke", "--provider", "groq",
+                                    "--model", "openai/gpt-oss-20b",
+                                    "--output-dir", tmp]), \
+                 patch("builtins.print"):
+                self.assertEqual(smoke.main(), 0)
+                self.assertEqual(factory.call_args.kwargs["provider"], "groq")
+                self.assertEqual(factory.call_args.kwargs["model_name"], "openai/gpt-oss-20b")
+            saved = json.loads((Path(tmp) / (session.run_id + ".json")).read_text())
+        self.assertEqual(saved["requested_provider"], "groq")
+        self.assertEqual(saved["requested_model"], "openai/gpt-oss-20b")
+
     def test_invalid_budget_rejected_before_agent_creation(self):
         with patch.object(smoke.ResearchTutorSession, "from_model") as factory, \
              patch("sys.argv", ["smoke", "--max-tokens", "0"]), \
@@ -288,6 +305,7 @@ class ModelTraceTests(unittest.TestCase):
                 self.assertEqual(smoke.main(), 1)
             saved = json.loads((Path(tmp) / (session.run_id + ".json")).read_text())
             self.assertEqual(saved["turn_status"], "failed")
+            self.assertEqual(saved["requested_provider"], "openrouter")
             self.assertEqual(saved["requested_model"], "openrouter/free")
             self.assertEqual(saved["requested_max_tokens"], 1024)
             self.assertIsNone(saved["reply"])
