@@ -125,14 +125,14 @@ class ResearchTutorSession:
 
     @classmethod
     def from_model(cls, *, scenario, condition, model_name=None, progress=None,
-                   max_tokens=1024):
+                   max_tokens=1024, provider="openrouter"):
         # Lazy imports keep unit tests independent of LLM packages/API keys.
         from deepagents import create_deep_agent
         from tutor import _get_model, ORCHESTRATOR_PROMPT
         from subagents import ALL_SUBAGENTS
 
         agent = create_deep_agent(
-            model=_get_model(model_name, max_tokens=max_tokens),
+            model=_get_model(model_name, max_tokens=max_tokens, provider=provider),
             system_prompt=ORCHESTRATOR_PROMPT + RESEARCH_PROMPT_SUFFIX,
             subagents=ALL_SUBAGENTS,
             debug=False,
