@@ -48,9 +48,27 @@ STRATEGY_NAMES = {
 }
 
 
-def _get_model(model_name: str | None = None, *, max_tokens: int = 1024) -> ChatOpenAI:
+def _get_model(model_name: str | None = None, *, max_tokens: int = 1024,
+               provider: str = "openrouter"):
     if type(max_tokens) is not int or max_tokens <= 0:
         raise ValueError("max_tokens must be a positive integer")
+    if provider == "groq":
+        api_key = os.getenv("GROQ_API_KEY", "")
+        if not api_key or api_key == "your_groq_api_key_here":
+            raise ValueError("Set GROQ_API_KEY in your local .env file (https://console.groq.com/keys)")
+        try:
+            from langchain_groq import ChatGroq
+        except ImportError as exc:
+            raise RuntimeError("Install the optional Groq integration: pip install langchain-groq") from exc
+        return ChatGroq(
+            model=model_name or os.getenv("GROQ_MODEL_NAME", "openai/gpt-oss-20b"),
+            api_key=api_key,
+            temperature=0.3,
+            max_tokens=max_tokens,
+            max_retries=0,
+        )
+    if provider != "openrouter":
+        raise ValueError("Unsupported model provider")
     api_key = os.getenv("OPENROUTER_API_KEY", "")
     if not api_key or api_key == "your_openrouter_api_key_here":
         raise ValueError(
