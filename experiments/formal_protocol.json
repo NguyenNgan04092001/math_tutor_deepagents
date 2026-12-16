@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "status": "draft",
+  "status": "frozen",
   "dataset_sha256": "84b8dd3af1e06659fefc4b0e6be459d75d4fb59877a768c2df0e2989ad2dd95b",
   "provider": "groq",
   "model": "openai/gpt-oss-120b",

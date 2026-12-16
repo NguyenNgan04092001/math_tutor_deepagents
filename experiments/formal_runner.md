@@ -1,9 +1,10 @@
-# Formal conference runner — draft (step 13d)
+# Formal conference runner — frozen (step 13e)
 
 This runner is separate from the development pilot. It uses the held-out six
 scenarios, 24 independent sessions and 72 planned learner turns, with one run
-per condition/scenario. The protocol is **draft** until step 13e. No live call
-is allowed until the status is deliberately frozen and the dataset hash matches.
+per condition/scenario. The protocol is **frozen** for step 14. Live calls require the frozen status
+and a matching dataset hash. See formal_analysis_protocol.md for the fixed
+analysis and review rules.
 
 ## Commands (from repository root)
 

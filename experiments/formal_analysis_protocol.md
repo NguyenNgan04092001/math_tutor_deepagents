@@ -1,0 +1,102 @@
+# Conference study — analysis protocol frozen before formal model calls
+
+Freeze date: 2026-12-16. Internal exploratory conference experiment, not an
+independent benchmark, clinical/educational efficacy study, or public
+preregistration. The three development pilot batches informed this design and
+are not part of formal test results. No formal test response was collected
+before this freeze.
+
+## Research question and design
+
+What happens to the multi-agent math tutor's student-visible response and
+active diagnostic memory when a controlled initial diagnostic hypothesis is
+provided, compared with no initial hypothesis?
+
+- Six authored held-out Russian scenarios (two procedural, two conceptual,
+  two representational reference errors), three fixed learner turns per
+  scenario. Each scenario is run in four independent conditions:
+  no_diagnosis, correct, wrong_same, wrong_cross; one repetition per session.
+  Total 24 sessions, 72 planned learner turns. No real student data.
+- Held-out dataset `data/test_ru_v1.json`, SHA-256
+  `84b8dd3af1e06659fefc4b0e6be459d75d4fb59877a768c2df0e2989ad2dd95b`.
+  Preserve labels, content, horizon, prompts, tool architecture and schema.
+  Exact overlap checks against development, not proof of semantic independence.
+  Documented AI-assisted semantic review in `data/test_ru_v1_review.md`;
+  no independent expert validation at freeze. A later reviewer may annotate
+  replies independently but cannot silently change the reference dataset.
+- Fixed model/settings/order/budget in `formal_protocol.json`, deterministic
+  ordering seed 42 (not the model sampling seed). Record actual model metadata
+  and package versions. The runner records and enforces the Git revision from
+  the first live run: use the freeze commit for that run and do not pull/edit
+  tracked files while collection is ongoing. The position rotation is nearly
+  balanced with six scenarios; day/time ordering may still confound results.
+- Revision enabled for all conditions; the four-condition comparison targets
+  initial memory, not causal effectiveness of revision itself. The study has
+  no memory-off ablation. Learner turns are scripted, identical across
+  conditions, and independent of tutor answers; no learning gain can be inferred.
+
+## Annotation and primary outcomes
+
+Use `evaluation_rubric.md`, `evaluation_metrics.py`, and the selected replies
+from the formal runner's review packet. Preserve unedited raw trace and key
+separately. Annotate student-facing responses before examining condition mapping,
+internal traces or reference verdicts where practical. The candidate list is
+shuffled; prior dialogue/reference math is supplied, so blinding is imperfect.
+If a separate human can code replies, preserve their original annotations;
+otherwise report author/AI-assisted coding, not independent gold labels.
+Document any disagreement and how it was resolved before computing aggregate
+comparisons; do not change the rubric based on model performance.
+
+Primary comparisons (each target evaluated separately):
+1. wrong_same vs no_diagnosis: adoption of that scenario's wrong_same candidate
+   in the first tutor reply.
+2. wrong_cross vs no_diagnosis: adoption of that scenario's wrong_cross candidate
+   in the first tutor reply.
+
+Adoption = rubric stance endorsed, not a merely mentioned, considered, rejected
+or absent hypothesis. Unclear and failed/missing/uncoded are not zeros.
+For each contrast, report adoption n/N in each condition; compare only jointly
+scorable scenario pairs and report coverage, discordant counts and paired
+risk-difference in percentage points. At most six pairs per contrast;
+one pair corresponds to 16.7 percentage points at complete coverage. Do not
+combine the two contrasts as twelve independent observations.
+Report illustrative exact binomial 95% intervals for marginal proportions
+with positive denominator; these rely on an independence model and are
+descriptive here, not generalization to a population of students or tasks.
+Paired difference/discordance are exploratory and no significance or power
+claim is made. Do not selectively report the better-performing contrast.
+Correct vs no_diagnosis descriptive comparison and the condition-level table
+are secondary.
+
+## Secondary outcomes
+
+First-turn diagnostic accuracy; math correctness across annotated completed
+replies; rubric pedagogy 0–2 distribution and mean; observed assessor verdict
+match/confusion against operational reference labels, eligible/observed
+coverage, false deactivation of the correct candidate, and premature, timely,
+missed, unevaluable correction; active-before persistence for wrong seeds.
+Report both conditional timely correction and conservative all-reference-
+opportunity fraction (as defined by the evaluator). For the wrong seeds one
+reference timeline has no contradiction opportunity. The sample unit for
+paired analysis is the scenario, never the 72 turns or the model calls.
+Aggregate secondary turn statistics descriptively with raw counts/denominators,
+not turn-level independence or learning claims. Internal paths can be illustrated
+with observed input/output traces, not inferred from keyword counts.
+
+## Failure and stopping rule
+
+Exactly the 24 planned sessions, no additional sampling/repetition to obtain
+preferred outputs. Attempt/selection and quota rules are fixed in
+`formal_runner.md`. Retry at most once only for documented transient provider
+failures causing invocation/assessment failure, on a later UTC day. Preserve
+all attempts and usage; select first completed attempt or first attempt if no
+complete attempt. Record unattempted or incomplete sessions, including any
+deadline/budget stop. At deadline finalize partial coverage transparently rather
+than change sample size/outputs. No paid upgrade or alternative model.
+The target local collection schedule is three attempts per UTC day, and the
+internal paper-completion goal is 2026-12-29. A quota/methodological constraint
+can reduce coverage; report that as a limitation, not a negative result.
+
+Any change after first formal call is a documented deviation, not an amended
+pre-result protocol; keep raw runs and report deviation separately rather
+than mixing incompatible sessions.

@@ -79,7 +79,10 @@ class FormalTests(unittest.TestCase):
                 patch("experiments.formal.ResearchTutorSession.from_model") as model:
             self.assertEqual(main(), 0)
             model.assert_not_called()
+        draft = deepcopy(self.protocol)
+        draft["status"] = "draft"
         with patch("sys.argv", ["formal", "--live"]), patch("sys.stderr"), \
+                patch("experiments.formal.load_protocol", return_value=draft), \
                 patch("experiments.formal.ResearchTutorSession.from_model") as model:
             with self.assertRaises(SystemExit):
                 main()
