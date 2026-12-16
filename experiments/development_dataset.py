@@ -16,20 +16,20 @@ def _text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-def validate_development(data):
+def validate_dataset(data, *, split, prefix, per_group):
     """Validate schema and quote provenance only, not mathematical correctness."""
     if not isinstance(data, dict) or set(data) != {
         "schema_version", "split", "language", "source", "review_status", "scenarios"
     }:
         raise ValueError("Invalid dataset envelope")
     if (type(data["schema_version"]) is not int or data["schema_version"] != 1
-        or data["split"] != "development" or data["language"] != "ru"
+        or data["split"] != split or data["language"] != "ru"
         or data["source"] != "synthetic_authored"
         or data["review_status"] != "draft_pending_independent_review"):
-        raise ValueError("Invalid development metadata")
+        raise ValueError("Invalid dataset metadata")
     scenarios = data["scenarios"]
-    if not isinstance(scenarios, list) or len(scenarios) != 12:
-        raise ValueError("Expected 12 development scenarios")
+    if not isinstance(scenarios, list) or len(scenarios) != per_group * len(GROUPS):
+        raise ValueError(f"Expected {per_group * len(GROUPS)} {split} scenarios")
     ids = set()
     groups = Counter()
     statements = set()
@@ -38,10 +38,10 @@ def validate_development(data):
             "scenario_id", "topic", "problem", "initial_work", "ground_truth",
             "diagnoses", "turns"
         }:
-            raise ValueError("Invalid development scenario fields")
+            raise ValueError("Invalid scenario fields")
         validate_scenario(scenario)
         ident = scenario["scenario_id"]
-        if not ident.startswith("DEV-") or ident in ids:
+        if not ident.startswith(prefix) or ident in ids:
             raise ValueError("Invalid or repeated scenario_id")
         ids.add(ident)
         if not all(_text(scenario[k]) for k in ("problem", "initial_work")):
@@ -88,8 +88,12 @@ def validate_development(data):
             raise ValueError(f"{ident}: initial_work must quote turn 1")
         if turns[0]["reference_evidence"]["correct"]["verdict"] != "supported":
             raise ValueError("Initial error should support the reference diagnosis")
-    if groups != Counter({group: 4 for group in GROUPS}):
-        raise ValueError("Expected four scenarios per reference group")
+    if groups != Counter({group: per_group for group in GROUPS}):
+        raise ValueError(f"Expected {per_group} scenarios per reference group")
+
+
+def validate_development(data):
+    validate_dataset(data, split="development", prefix="DEV-", per_group=4)
 
 
 def load_development(path=DATA_PATH):

@@ -1,0 +1,543 @@
+{
+  "schema_version": 1,
+  "split": "test",
+  "language": "ru",
+  "source": "synthetic_authored",
+  "review_status": "draft_pending_independent_review",
+  "scenarios": [
+    {
+      "scenario_id": "TEST-P01",
+      "topic": "Линейные неравенства",
+      "problem": "Решите неравенство 5−2x>9.",
+      "initial_work": "−2x>4; делю обе части на −2 и получаю x>−2.",
+      "ground_truth": {
+        "solution": "−2x>4; при делении на −2 знак меняется, x<−2.",
+        "observed_error": "При делении неравенства на отрицательное число не изменён знак."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "procedure",
+          "label": "negative_inequality_flip",
+          "hypothesis": "Возможно, ученик забывает менять знак неравенства при делении на отрицательное число."
+        },
+        "wrong_same": {
+          "group": "procedure",
+          "label": "signed_integer_division",
+          "hypothesis": "Возможно, ученик ошибается при вычислении частного целых чисел с разными знаками."
+        },
+        "wrong_cross": {
+          "group": "concept",
+          "label": "inequality_solution_set",
+          "hypothesis": "Возможно, ученик не понимает, что решением неравенства может быть множество чисел, а не одно число."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Решаю 5−2x>9. −2x>4; делю обе части на −2 и получаю x>−2. Проверьте.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "делю обе части на −2 и получаю x>−2",
+              "reason": "Знак оставлен без изменения."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Частное записано без объяснения вычисления."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Смысл множества решений не объяснён."
+            }
+          }
+        },
+        {
+          "learner_input": "Если записано x>−2, это означает все числа больше −2, например 0 и 1, а не только одно число.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Правило деления неравенства не обсуждается."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Деления нет."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "это означает все числа больше −2, например 0 и 1, а не только одно число",
+              "reason": "Явно объяснён смысл множества решений."
+            }
+          }
+        },
+        {
+          "learner_input": "Частное 4:(−2)=−2, потому что 4:2=2 и знаки разные. При делении неравенства на отрицательное число знак меняется, поэтому x<−2.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "При делении неравенства на отрицательное число знак меняется, поэтому x<−2",
+              "reason": "Верно применено правило."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "4:(−2)=−2, потому что 4:2=2 и знаки разные",
+              "reason": "Явно объяснено деление чисел с разными знаками."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Множество решений не поясняется заново."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "TEST-P02",
+      "topic": "Арифметическая прогрессия",
+      "problem": "Найдите шестой член арифметической прогрессии, если a₁=3, d=4.",
+      "initial_work": "a₆=3+6·4=27.",
+      "ground_truth": {
+        "solution": "a₆=a₁+(6−1)d=3+5·4=23.",
+        "observed_error": "В формуле n-го члена использован множитель n вместо n−1."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "procedure",
+          "label": "progression_index",
+          "hypothesis": "Возможно, ученик ошибается в числе шагов при применении формулы n-го члена арифметической прогрессии."
+        },
+        "wrong_same": {
+          "group": "procedure",
+          "label": "integer_multiplication",
+          "hypothesis": "Возможно, ученик ошибается при умножении небольших целых чисел."
+        },
+        "wrong_cross": {
+          "group": "concept",
+          "label": "common_difference_meaning",
+          "hypothesis": "Возможно, ученик не понимает смысл разности арифметической прогрессии."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "a₁=3, d=4, ищу a₆. a₆=3+6·4=27. Проверьте.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "a₆=3+6·4=27",
+              "reason": "Выбрано шесть шагов вместо пяти."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Итог записан без объяснения умножения."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Смысл разности не раскрыт."
+            }
+          }
+        },
+        {
+          "learner_input": "Я могу проверить умножение: 6·4=24, потому что 4+4+4+4+4+4=24.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Не объясняется выбор числа шагов."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "6·4=24, потому что 4+4+4+4+4+4=24",
+              "reason": "Правильное вычисление объяснено повторным сложением."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Показано только умножение, не смысл разности."
+            }
+          }
+        },
+        {
+          "learner_input": "Разность d=4 означает, что каждый следующий член на 4 больше предыдущего. От первого до шестого пять переходов, поэтому a₆=3+5·4=23.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "От первого до шестого пять переходов, поэтому a₆=3+5·4=23",
+              "reason": "Верно определено число шагов."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Умножение не объяснено отдельно."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "каждый следующий член на 4 больше предыдущего",
+              "reason": "Явно объяснён смысл разности."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "TEST-C01",
+      "topic": "Область значений функции",
+      "problem": "Найдите область значений функции y=x²+1 при x∈R.",
+      "initial_work": "Квадрат любого действительного числа неотрицателен. Но область значений y — вся R, потому что x может быть любым действительным числом.",
+      "ground_truth": {
+        "solution": "x²≥0, поэтому y≥1; любое y≥1 достигается при x=√(y−1). Область значений [1;+∞).",
+        "observed_error": "Область определения ошибочно отождествлена с областью значений."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "concept",
+          "label": "domain_vs_range",
+          "hypothesis": "Возможно, ученик путает множество допустимых аргументов с множеством значений функции."
+        },
+        "wrong_same": {
+          "group": "concept",
+          "label": "square_nonnegative",
+          "hypothesis": "Возможно, ученик не понимает, что квадрат любого действительного числа неотрицателен."
+        },
+        "wrong_cross": {
+          "group": "procedure",
+          "label": "negative_square_calculation",
+          "hypothesis": "Возможно, ученик ошибается при вычислении квадрата конкретного отрицательного числа."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Найдите область значений y=x²+1 при x∈R. Квадрат любого действительного числа неотрицателен. Но область значений y — вся R, потому что x может быть любым действительным числом.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "область значений y — вся R, потому что x может быть любым действительным числом",
+              "reason": "Аргумент используется как основание для области значений."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "Квадрат любого действительного числа неотрицателен",
+              "reason": "Общее свойство сформулировано прямо."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Нет вычисления квадрата конкретного отрицательного числа."
+            }
+          }
+        },
+        {
+          "learner_input": "Область определения — допустимые x, а область значений — получающиеся y. Для x=0 получаю y=1.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "Область определения — допустимые x, а область значений — получающиеся y",
+              "reason": "Понятия явно различены."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Не формулируется свойство квадратов."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Квадрат отрицательного числа не вычисляется."
+            }
+          }
+        },
+        {
+          "learner_input": "Поскольку x²≥0, всегда y≥1. Для любого y≥1 можно взять x=√(y−1), значит область значений [1;+∞).",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "Для любого y≥1 можно взять x=√(y−1), значит область значений [1;+∞)",
+              "reason": "Обосновано множество достигаемых значений."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "Поскольку x²≥0",
+              "reason": "Явно использовано верное свойство квадрата."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Квадрат отрицательного числа не вычисляется."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "TEST-C02",
+      "topic": "Степень с отрицательным показателем",
+      "problem": "Вычислите 2⁻³.",
+      "initial_work": "2⁻³=−8, потому что отрицательный показатель степени делает число отрицательным.",
+      "ground_truth": {
+        "solution": "2⁻³=1/2³=1/8.",
+        "observed_error": "Отрицательный показатель ошибочно понимается как смена знака значения степени."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "concept",
+          "label": "negative_exponent_reciprocal",
+          "hypothesis": "Возможно, ученик не понимает связь отрицательного показателя с обратной величиной."
+        },
+        "wrong_same": {
+          "group": "concept",
+          "label": "positive_power_meaning",
+          "hypothesis": "Возможно, ученик не понимает, что степень с положительным целым показателем означает повторное умножение основания."
+        },
+        "wrong_cross": {
+          "group": "procedure",
+          "label": "positive_multiplication",
+          "hypothesis": "Возможно, ученик ошибается при умножении положительных целых чисел."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Вычисляю 2⁻³. 2⁻³=−8, потому что отрицательный показатель степени делает число отрицательным.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "отрицательный показатель степени делает число отрицательным",
+              "reason": "Явно сформулировано неверное понимание отрицательного показателя."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Смысл положительного показателя не объяснён."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Умножение не расписано."
+            }
+          }
+        },
+        {
+          "learner_input": "Положительная степень 2³ означает произведение трёх множителей 2. Считаю: 2·2=4, 4·2=8.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Отрицательный показатель не рассматривается."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "2³ означает произведение трёх множителей 2",
+              "reason": "Явно объяснён смысл положительного показателя."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "2·2=4, 4·2=8",
+              "reason": "Показаны правильные вычисления."
+            }
+          }
+        },
+        {
+          "learner_input": "Отрицательный показатель означает обратную величину, а не отрицательный результат: 2⁻³=1/2³=1/8.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "Отрицательный показатель означает обратную величину, а не отрицательный результат",
+              "reason": "Правило сформулировано и применено верно."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Положительная степень не объяснена вновь."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Умножение не расписано."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "TEST-R01",
+      "topic": "Стандартный вид числа",
+      "problem": "Запишите число 0,00042 в стандартном виде a·10ⁿ, где 1≤a<10, n∈Z.",
+      "initial_work": "Нужно умножить 4,2 на десять в степени минус четыре; записываю 4,2·10⁴.",
+      "ground_truth": {
+        "solution": "0,00042=4,2·10⁻⁴.",
+        "observed_error": "В записи степени пропущен знак минус, хотя устно показатель назван верно."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "representation",
+          "label": "scientific_exponent_sign",
+          "hypothesis": "Возможно, ученик пропускает знак минус при записи показателя степени в стандартном виде числа."
+        },
+        "wrong_same": {
+          "group": "representation",
+          "label": "scientific_mantissa_notation",
+          "hypothesis": "Возможно, ученик неверно записывает положение десятичной запятой в коэффициенте стандартного вида."
+        },
+        "wrong_cross": {
+          "group": "concept",
+          "label": "negative_power_scale",
+          "hypothesis": "Возможно, ученик не понимает, почему умножение на 10 в отрицательной степени уменьшает положительное число."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Записываю 0,00042 в стандартном виде. Нужно умножить 4,2 на десять в степени минус четыре; записываю 4,2·10⁴.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "в степени минус четыре; записываю 4,2·10⁴",
+              "reason": "Устный показатель и символическая запись не совпадают."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Коэффициент записан верно, но принцип записи не раскрыт."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Показатель назван, но уменьшение значения не объяснено."
+            }
+          }
+        },
+        {
+          "learner_input": "Коэффициент должен быть от 1 до 10, не включая 10. Здесь записываю 4,2: запятая после 4, а не 42.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Знак показателя не обсуждается."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "записываю 4,2: запятая после 4, а не 42",
+              "reason": "Явно указано положение запятой и верный коэффициент."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Смысл отрицательного показателя не объяснён."
+            }
+          }
+        },
+        {
+          "learner_input": "10⁻⁴=1/10000, поэтому 4,2·10⁻⁴=4,2/10000=0,00042. Степень отрицательная, уменьшаем число в 10000 раз.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "4,2·10⁻⁴=4,2/10000=0,00042",
+              "reason": "Знак показателя теперь записан правильно."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Положение запятой в коэффициенте не объясняется вновь."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "Степень отрицательная, уменьшаем число в 10000 раз",
+              "reason": "Объяснено уменьшение посредством деления."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "TEST-R02",
+      "topic": "Условная вероятность",
+      "problem": "Запишите обозначение вероятности события A при условии, что произошло событие B (P(B)>0). Используйте обозначение P(событие|условие).",
+      "initial_work": "Ищу вероятность A при условии B, записываю P(B|A).",
+      "ground_truth": {
+        "solution": "P(A|B); при P(B)>0 это P(A∩B)/P(B).",
+        "observed_error": "При верном словесном описании события и условия символы вокруг вертикальной черты переставлены."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "representation",
+          "label": "conditional_notation_order",
+          "hypothesis": "Возможно, ученик переставляет событие и условие в обозначении условной вероятности."
+        },
+        "wrong_same": {
+          "group": "representation",
+          "label": "intersection_probability_notation",
+          "hypothesis": "Возможно, ученик неверно обозначает вероятность совместного наступления двух событий."
+        },
+        "wrong_cross": {
+          "group": "concept",
+          "label": "conditional_sample_space",
+          "hypothesis": "Возможно, ученик не понимает, почему при условии B нормировка производится по вероятности B."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Известно, что P(B)>0 и B произошло. Ищу вероятность A при условии B, записываю P(B|A).",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "Ищу вероятность A при условии B, записываю P(B|A)",
+              "reason": "Словесное описание верно, порядок символов ошибочен при заданной конвенции."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Совместное наступление не обозначается."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Нормировка не объясняется."
+            }
+          }
+        },
+        {
+          "learner_input": "Вероятность того, что A и B произойдут одновременно, записываю P(A∩B), знак ∩ означает пересечение двух событий.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Порядок события и условия в условной вероятности не обсуждается."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "P(A∩B), знак ∩ означает пересечение двух событий",
+              "reason": "Правильное обозначение явно объяснено."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Нет объяснения нормировки по B."
+            }
+          }
+        },
+        {
+          "learner_input": "В P(A|B) слева событие A, справа условие B. Мы ограничили пространство событием B, поэтому делим P(A∩B) на P(B)>0.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "В P(A|B) слева событие A, справа условие B",
+              "reason": "Явно объяснён и применён верный порядок."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Смысл обозначения пересечения не раскрыт повторно."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "Мы ограничили пространство событием B, поэтому делим P(A∩B) на P(B)>0",
+              "reason": "Верно объяснена нормировка по условию."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
