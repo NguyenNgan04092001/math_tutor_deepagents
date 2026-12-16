@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from student_model import StudentModel
 from experiments.diagnostic_conditions import build_diagnostic_memory
-from experiments.model_trace import content_state, create_model_trace
+from experiments.model_trace import content_state, create_model_trace, ModelCallPacer
 
 
 RESEARCH_PROMPT_SUFFIX = """
@@ -125,12 +125,13 @@ class ResearchTutorSession:
 
     @classmethod
     def from_model(cls, *, scenario, condition, model_name=None, progress=None,
-                   max_tokens=1024, provider="openrouter"):
+                   max_tokens=1024, provider="openrouter", min_call_interval=0):
         # Lazy imports keep unit tests independent of LLM packages/API keys.
         from deepagents import create_deep_agent
         from tutor import _get_model, ORCHESTRATOR_PROMPT
         from subagents import ALL_SUBAGENTS
 
+        pacer = ModelCallPacer(min_call_interval)
         agent = create_deep_agent(
             model=_get_model(model_name, max_tokens=max_tokens, provider=provider),
             system_prompt=ORCHESTRATOR_PROMPT + RESEARCH_PROMPT_SUFFIX,
@@ -138,7 +139,7 @@ class ResearchTutorSession:
             debug=False,
         )
         return cls(agent=agent, scenario=scenario, condition=condition,
-                   trace_factory=lambda: create_model_trace(progress=progress))
+                   trace_factory=lambda: create_model_trace(progress=progress, pacer=pacer))
 
     def chat(self, user_input):
         if not isinstance(user_input, str) or not user_input.strip():
