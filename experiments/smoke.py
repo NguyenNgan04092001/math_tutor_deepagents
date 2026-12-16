@@ -42,6 +42,8 @@ def main():
     print("Turn status:", trace["turn_status"], trace["error"])
     print("Final content:", trace["final_content_type"], trace["final_content_state"])
     print("Tutor:", trace["reply"])
+    print("Root tool events:", [(e["tool_name"], e["status"], e["routing_violation"])
+                                for e in trace["tool_events"]])
     print("Root task events:", [(e["agent"], e["status"]) for e in trace["task_events"]])
     print("Task output states:", [(e["agent"], e["output_state"])
                                   for e in trace["task_events"]])
