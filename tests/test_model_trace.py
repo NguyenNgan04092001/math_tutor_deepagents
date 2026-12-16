@@ -250,6 +250,29 @@ class ModelTraceTests(unittest.TestCase):
         self.assertEqual(session.turn_count, 0)
         self.assertEqual(session.messages, [])
 
+    def test_smoke_token_budget_is_forwarded_and_saved(self):
+        session = ResearchTutorSession(agent=FakeAgent(),
+                                       scenario=scenario(), condition="wrong_cross")
+        with TemporaryDirectory() as tmp:
+            with patch.object(smoke.ResearchTutorSession, "from_model",
+                              return_value=session) as factory, \
+                 patch("sys.argv", ["smoke", "--model", "openrouter/free",
+                                    "--max-tokens", "4096", "--output-dir", tmp]), \
+                 patch("builtins.print"):
+                self.assertEqual(smoke.main(), 0)
+                self.assertEqual(factory.call_args.kwargs["max_tokens"], 4096)
+            saved = json.loads((Path(tmp) / (session.run_id + ".json")).read_text())
+        self.assertEqual(saved["requested_max_tokens"], 4096)
+
+    def test_invalid_budget_rejected_before_agent_creation(self):
+        with patch.object(smoke.ResearchTutorSession, "from_model") as factory, \
+             patch("sys.argv", ["smoke", "--max-tokens", "0"]), \
+             patch("sys.stderr"):
+            with self.assertRaises(SystemExit) as raised:
+                smoke.main()
+            self.assertEqual(raised.exception.code, 2)
+            factory.assert_not_called()
+
     def test_smoke_saves_failed_trace_and_returns_nonzero(self):
         class BlankAgent:
             def invoke(self, payload):
@@ -266,6 +289,7 @@ class ModelTraceTests(unittest.TestCase):
             saved = json.loads((Path(tmp) / (session.run_id + ".json")).read_text())
             self.assertEqual(saved["turn_status"], "failed")
             self.assertEqual(saved["requested_model"], "openrouter/free")
+            self.assertEqual(saved["requested_max_tokens"], 1024)
             self.assertIsNone(saved["reply"])
 
 
