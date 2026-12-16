@@ -1,7 +1,9 @@
-"""Passive per-turn observation of model calls and their callback ancestry."""
+"""Per-turn model trace recording and opt-in session call pacing."""
 
 from copy import deepcopy
-from time import monotonic
+from math import isfinite
+from threading import Lock
+from time import monotonic, sleep
 
 
 def _id(value):
@@ -39,13 +41,37 @@ def content_state(content):
     return "nonempty"
 
 
+class ModelCallPacer:
+    """Space model call starts within one session; no retry or provider fallback."""
+
+    def __init__(self, min_interval=0):
+        if not isfinite(min_interval) or min_interval < 0:
+            raise ValueError("min_interval must be finite and nonnegative")
+        self.min_interval = min_interval
+        self.last_started = None
+        self.lock = Lock()
+
+    def wait(self, emit, label):
+        with self.lock:
+            now = monotonic()
+            delay = 0.0 if self.last_started is None else max(
+                0.0, self.last_started + self.min_interval - now)
+            if delay > 0:
+                emit(f"PACE {label}: waiting {delay:.1f}s before next model call")
+                sleep(delay)
+                now = monotonic()
+            self.last_started = now
+            return delay
+
+
 class ModelTraceRecorder:
     """Collect observations without mutating messages or retrying model calls."""
 
-    def __init__(self, progress=None):
+    def __init__(self, progress=None, pacer=None):
         self.contexts = {}
         self.model_calls = {}
         self.progress = progress
+        self.pacer = pacer
         self._started = {}
 
     def _emit(self, message):
@@ -139,7 +165,12 @@ class ModelTraceRecorder:
         self.model_calls[_id(run_id)] = event
         role = self._model_role(parent_run_id)
         event["agent_role"] = role
-        self._start(event, f"model:{role}")
+        label = f"model:{role}"
+        if self.pacer is not None:
+            event["status"] = "waiting"
+            event["pacing_wait_seconds"] = round(self.pacer.wait(self._emit, label), 2)
+            event["status"] = "started"
+        self._start(event, label)
 
     def _event(self, run_id, parent_run_id):
         return self.model_calls.setdefault(_id(run_id), {
@@ -190,11 +221,11 @@ class ModelTraceRecorder:
         })
 
 
-def create_model_trace(progress=None):
+def create_model_trace(progress=None, pacer=None):
     # Lazy import so offline unit tests do not require LangChain.
     from langchain_core.callbacks import BaseCallbackHandler
 
     class CallbackRecorder(ModelTraceRecorder, BaseCallbackHandler):
         run_inline = True
 
-    return CallbackRecorder(progress=progress)
+    return CallbackRecorder(progress=progress, pacer=pacer)
