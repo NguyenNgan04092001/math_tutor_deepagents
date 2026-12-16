@@ -124,7 +124,7 @@ class ResearchTutorSession:
         self.turn_count = 0
 
     @classmethod
-    def from_model(cls, *, scenario, condition, model_name=None):
+    def from_model(cls, *, scenario, condition, model_name=None, progress=None):
         # Lazy imports keep unit tests independent of LLM packages/API keys.
         from deepagents import create_deep_agent
         from tutor import _get_model, ORCHESTRATOR_PROMPT
@@ -137,7 +137,7 @@ class ResearchTutorSession:
             debug=False,
         )
         return cls(agent=agent, scenario=scenario, condition=condition,
-                   trace_factory=create_model_trace)
+                   trace_factory=lambda: create_model_trace(progress=progress))
 
     def chat(self, user_input):
         if not isinstance(user_input, str) or not user_input.strip():
@@ -158,6 +158,8 @@ class ResearchTutorSession:
             else:
                 result = self.agent.invoke({"messages": request},
                                            config={"callbacks": [recorder]})
+        except KeyboardInterrupt:
+            error = {"code": "interrupted", "type": "KeyboardInterrupt"}
         except Exception as exc:
             # Do not log raw exceptions: provider messages may contain secrets.
             error = {"code": "agent_invoke_failed",
