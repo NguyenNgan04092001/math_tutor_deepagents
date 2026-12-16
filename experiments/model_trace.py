@@ -116,7 +116,7 @@ class ModelTraceRecorder:
             "name": kwargs.get("name") or (serialized or {}).get("name"),
             "metadata": _select(kwargs.get("metadata"), (
                 "langgraph_node", "langgraph_checkpoint_ns", "ls_model_name",
-                "ls_provider",
+                "ls_provider", "research_role",
             )),
         }
 
@@ -163,7 +163,8 @@ class ModelTraceRecorder:
             "generations": [],
         })
         self.model_calls[_id(run_id)] = event
-        role = self._model_role(parent_run_id)
+        role = ("memory_assessor" if event["metadata"].get("research_role") == "memory_assessor"
+                else self._model_role(parent_run_id))
         event["agent_role"] = role
         label = f"model:{role}"
         if self.pacer is not None:
