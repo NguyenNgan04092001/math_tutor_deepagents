@@ -116,7 +116,7 @@ class ModelTraceRecorder:
             "name": kwargs.get("name") or (serialized or {}).get("name"),
             "metadata": _select(kwargs.get("metadata"), (
                 "langgraph_node", "langgraph_checkpoint_ns", "ls_model_name",
-                "ls_provider", "research_role",
+                "ls_provider", "research_role", "assessment_response_format",
             )),
         }
 
