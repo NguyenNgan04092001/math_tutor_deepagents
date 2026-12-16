@@ -1,8 +1,13 @@
 import unittest
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from types import SimpleNamespace
 
 from experiments.model_trace import ModelTraceRecorder, content_state
-from experiments.research_session import collect_task_events, ResearchTutorSession
+from experiments.research_session import collect_task_events, ResearchTutorSession, ResearchTurnError
+from experiments import smoke
 from test_research_session import FakeAgent, scenario
 
 
@@ -81,6 +86,110 @@ class ModelTraceTests(unittest.TestCase):
         self.assertEqual(len(first["model_trace"]["model_calls"]), 1)
         self.assertEqual(len(second["model_trace"]["model_calls"]), 1)
         self.assertEqual(first["task_events"][0]["output_state"], "nonempty")
+
+    def test_failed_turn_preserves_trace_and_session(self):
+        class BlankAgent(FakeAgent):
+            def invoke(self, payload, config):
+                recorder, = config["callbacks"]
+                recorder.on_chat_model_start(None, [[]], run_id="blank")
+                result = super().invoke(payload)
+                result["messages"][-1]["content"] = ""
+                return result
+
+        session = ResearchTutorSession(
+            agent=BlankAgent(), scenario=scenario(), condition="wrong_cross",
+            trace_factory=ModelTraceRecorder)
+        before = session.student_model.diagnostic_snapshot()
+        with self.assertRaises(ResearchTurnError) as raised:
+            session.chat("Question")
+        trace = raised.exception.trace
+        self.assertEqual(trace["turn_status"], "failed")
+        self.assertEqual(trace["error"]["code"], "no_textual_tutor_response")
+        self.assertIsNone(trace["reply"])
+        self.assertEqual(trace["final_content_state"], "empty")
+        self.assertEqual(trace["task_events"][0]["output"], "Report")
+        self.assertEqual(len(trace["model_trace"]["model_calls"]), 1)
+        self.assertEqual(trace["memory_after"], before)
+        self.assertEqual(session.messages, [])
+        self.assertEqual(session.turn_count, 0)
+        self.assertEqual(session.student_model.turn_count, 0)
+
+    def test_invoke_failure_preserves_callback_and_excludes_error_message(self):
+        class ErrorAgent:
+            def invoke(self, payload, config):
+                recorder, = config["callbacks"]
+                recorder.on_chat_model_start(None, [[]], run_id="failed")
+                recorder.on_llm_error(RuntimeError("secret details"), run_id="failed")
+                raise RuntimeError("secret details")
+
+        session = ResearchTutorSession(
+            agent=ErrorAgent(), scenario=scenario(), condition="wrong_cross",
+            trace_factory=ModelTraceRecorder)
+        with self.assertRaises(ResearchTurnError) as raised:
+            session.chat("Question")
+        trace = raised.exception.trace
+        self.assertEqual(trace["error"]["code"], "agent_invoke_failed")
+        self.assertEqual(trace["model_trace"]["model_calls"][0]["status"], "error")
+        self.assertNotIn("secret details", str(trace))
+        self.assertEqual(session.turn_count, 0)
+
+    def test_final_text_blocks(self):
+        class BlockAgent(FakeAgent):
+            def invoke(self, payload):
+                result = super().invoke(payload)
+                result["messages"][-1]["content"] = [
+                    {"type": "reasoning", "text": "not for student"},
+                    {"type": "text", "text": "Visible response."},
+                ]
+                return result
+
+        session = ResearchTutorSession(
+            agent=BlockAgent(), scenario=scenario(), condition="correct")
+        trace = session.chat("Question")
+        self.assertEqual(trace["reply"], "Visible response.")
+        self.assertEqual(trace["turn_status"], "completed")
+        self.assertEqual(session.turn_count, 1)
+        self.assertEqual(session.messages[-1]["content"], "Visible response.")
+
+    def test_no_final_message_and_unresolved_tool_calls(self):
+        for messages, code in [
+            ([], "no_final_assistant_message"),
+            ([{"role": "assistant", "content": "", "tool_calls": [
+                {"id": "pending", "name": "task", "args": {}}
+            ]}], "unresolved_tool_calls"),
+            ([{"role": "assistant", "content": [
+                {"type": "reasoning", "text": "Not a reply"}
+            ]}], "no_textual_tutor_response"),
+        ]:
+            with self.subTest(code=code):
+                class Agent:
+                    def invoke(self, payload):
+                        return {"messages": messages}
+
+                session = ResearchTutorSession(
+                    agent=Agent(), scenario=scenario(), condition="correct")
+                with self.assertRaises(ResearchTurnError) as raised:
+                    session.chat("Question")
+                self.assertEqual(raised.exception.trace["error"]["code"], code)
+                self.assertEqual(session.turn_count, 0)
+
+    def test_smoke_saves_failed_trace_and_returns_nonzero(self):
+        class BlankAgent:
+            def invoke(self, payload):
+                return {"messages": [{"role": "assistant", "content": ""}]}
+
+        session = ResearchTutorSession(
+            agent=BlankAgent(), scenario=scenario(), condition="wrong_cross")
+        with TemporaryDirectory() as tmp:
+            with patch.object(smoke.ResearchTutorSession, "from_model", return_value=session), \
+                 patch("sys.argv", ["smoke", "--model", "openrouter/free",
+                                    "--output-dir", tmp]), \
+                 patch("builtins.print"):
+                self.assertEqual(smoke.main(), 1)
+            saved = json.loads((Path(tmp) / (session.run_id + ".json")).read_text())
+            self.assertEqual(saved["turn_status"], "failed")
+            self.assertEqual(saved["requested_model"], "openrouter/free")
+            self.assertIsNone(saved["reply"])
 
 
 if __name__ == "__main__":
