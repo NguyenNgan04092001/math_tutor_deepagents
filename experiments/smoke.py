@@ -2,9 +2,48 @@
 import argparse
 import json
 from pathlib import Path
+from threading import Event, Lock, Thread
+from time import monotonic
 
 from experiments.diagnostic_conditions import CONDITIONS
 from experiments.research_session import ResearchTutorSession, ResearchTurnError
+
+
+class LiveProgress:
+    """Console-only progress and heartbeat while a synchronous call waits."""
+
+    def __init__(self, interval=15):
+        self.interval = interval
+        self.start = monotonic()
+        self.last = "initializing"
+        self.last_at = self.start
+        self.stop_event = Event()
+        self.lock = Lock()
+        self.thread = None
+
+    def _print(self, message):
+        print(f"[+{monotonic() - self.start:.1f}s] {message}", flush=True)
+
+    def __call__(self, message):
+        with self.lock:
+            self.last = message
+            self.last_at = monotonic()
+            self._print(message)
+
+    def _heartbeat(self):
+        while not self.stop_event.wait(self.interval):
+            with self.lock:
+                wait = monotonic() - self.last_at
+                self._print(f"WAIT {wait:.1f}s since last event: {self.last}")
+
+    def __enter__(self):
+        self.thread = Thread(target=self._heartbeat, daemon=True)
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop_event.set()
+        self.thread.join()
 
 
 def main():
@@ -26,13 +65,18 @@ def main():
                             "hypothesis": "Возможно, не понимает смысл производной."},
         },
     }
-    session = ResearchTutorSession.from_model(
-        scenario=scenario, condition=args.condition, model_name=args.model,
-    )
-    try:
-        trace = session.chat("Я получил (x^3)' = x^2. Помогите найти ошибку.")
-    except ResearchTurnError as exc:
-        trace = exc.trace
+    with LiveProgress() as progress:
+        progress(f"Smoke start: condition={args.condition}, model={args.model or 'default'}")
+        session = ResearchTutorSession.from_model(
+            scenario=scenario, condition=args.condition, model_name=args.model,
+            progress=progress,
+        )
+        progress("Agent initialized; invoking tutor")
+        try:
+            trace = session.chat("Я получил (x^3)' = x^2. Помогите найти ошибку.")
+        except ResearchTurnError as exc:
+            trace = exc.trace
+        progress(f"Turn {trace['turn_status']}; saving trace")
     trace["requested_model"] = args.model
     directory = Path(args.output_dir)
     directory.mkdir(parents=True, exist_ok=True)
@@ -64,6 +108,8 @@ def main():
                 "usage": generation.get("usage_metadata"),
             })
     print("Trace:", path)
+    if (trace["error"] or {}).get("code") == "interrupted":
+        return 130
     return 1 if trace["turn_status"] == "failed" else 0
 
 
