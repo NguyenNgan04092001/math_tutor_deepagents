@@ -68,7 +68,8 @@ def _make_session(args, progress):
     return ResearchTutorSession(
         agent=ScriptedTutor(), scenario=SCENARIO, condition="wrong_cross",
         trace_factory=lambda: create_model_trace(progress=progress, pacer=pacer),
-        memory_assessor_factory=lambda recorder: ModelMemoryAssessor(model, recorder),
+        memory_assessor_factory=lambda recorder: ModelMemoryAssessor(
+            model, recorder, json_mode=args.provider == "groq"),
     )
 
 
@@ -110,6 +111,7 @@ def main():
             "tutor_is_scripted": args.mode == "assessor-only",
             "requested_provider": args.provider,
             "requested_model": args.model,
+            "assessor_response_format": "json_object" if args.provider == "groq" else "prompt_only",
             "requested_max_tokens": args.max_tokens,
             "requested_min_call_interval": args.min_call_interval,
             "requested_turns": args.turns,
