@@ -1,0 +1,186 @@
+import json
+from collections import Counter
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from experiments.formal import (load_protocol, build_schedule, new_record, check_record,
+    run_batch, daily_usage, can_start, selected_attempt, session_state, make_review_packet,
+    retryable, main)
+from experiments.test_dataset import load_test
+from experiments.diagnostic_conditions import CONDITIONS
+from experiments.research_session import ResearchTutorSession, ResearchTurnError
+
+
+class FakeTutor:
+    def invoke(self, payload):
+        return {"messages": payload["messages"] + [{"role": "assistant", "content": "Проверим решение."}]}
+
+
+class FakeSession:
+    def __init__(self, config, condition, failure=None):
+        self.base = ResearchTutorSession(agent=FakeTutor(), scenario=config, condition=condition,
+            memory_assessor=lambda payload: [
+                {"diagnosis_id": r["diagnosis_id"], "verdict": "insufficient",
+                 "evidence": "", "reason": "Mock only"} for r in payload["learner_memory"]])
+        self.run_id = self.base.run_id
+        self.failure = failure
+
+    def chat(self, learner):
+        t = self.base.chat(learner)
+        t["model_trace"] = {"model_calls": [{"status": "completed", "generations": [
+            {"usage_metadata": {"total_tokens": 3500}}]} for _ in range(4)]}
+        if self.failure:
+            t["reply"] = None
+            t["turn_status"] = "failed"
+            t["error"] = {"code": "agent_invoke_failed", "type": "FakeProviderError"}
+            t["memory_update"] = {"status": "skipped_tutor_failed", "events": [], "error": None}
+            t["model_trace"]["model_calls"].append({"status": "error",
+                "status_code": self.failure, "generations": []})
+            raise ResearchTurnError(t)
+        return t
+
+
+def factory(config, condition, protocol, progress):
+    return FakeSession(config, condition)
+
+
+class FormalTests(unittest.TestCase):
+    def setUp(self):
+        self.data = load_test()
+        self.protocol = load_protocol()
+        self.protocol["status"] = "frozen"
+        self.record = new_record(self.data, self.protocol, "fake-sha", {"python": "mock"})
+        self.day = "2026-12-19"
+
+    def run_day(self, path, **kwargs):
+        return run_batch(self.record, self.data, path, lambda _: None,
+                         factory=kwargs.pop("factory", factory), pause=lambda _: None,
+                         clock=lambda: self.day + "T12:00:00+00:00", **kwargs)
+
+    def test_schedule_deterministic_balanced_and_complete(self):
+        a = build_schedule(self.data, 42)
+        self.assertEqual(a, build_schedule(self.data, 42))
+        self.assertEqual(len(a), 24)
+        self.assertEqual(len({s["session_id"] for s in a}), 24)
+        for offset in range(0, 24, 4):
+            chunk = a[offset:offset+4]
+            self.assertEqual(len({s["scenario_id"] for s in chunk}), 1)
+            self.assertEqual({s["condition"] for s in chunk}, set(CONDITIONS))
+        for pos in range(4):
+            counts = Counter(s["condition"] for s in a[pos::4])
+            self.assertEqual(set(counts), set(CONDITIONS))
+            self.assertLessEqual(max(counts.values()) - min(counts.values()), 1)
+
+    def test_dry_and_draft_live_never_call_model(self):
+        with patch("sys.argv", ["formal"]), patch("builtins.print"), \
+                patch("experiments.formal.ResearchTutorSession.from_model") as model:
+            self.assertEqual(main(), 0)
+            model.assert_not_called()
+        with patch("sys.argv", ["formal", "--live"]), patch("sys.stderr"), \
+                patch("experiments.formal.ResearchTutorSession.from_model") as model:
+            with self.assertRaises(SystemExit):
+                main()
+            model.assert_not_called()
+
+    def test_daily_cap_survives_reload_and_resumes(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "trace.json"
+            self.run_day(path)
+            self.assertEqual(daily_usage(self.record, self.day), {"attempts": 3, "tokens": 126000, "requests": 36})
+            self.record = json.loads(path.read_text())
+            check_record(self.record, self.data, self.protocol, "fake-sha", {"python": "mock"})
+            self.run_day(path)
+            self.assertEqual(len([s for s in self.record["sessions"] if s["attempts"]]), 3)
+            self.day = "2026-12-20"
+            self.run_day(path)
+            self.assertEqual(len([s for s in self.record["sessions"] if s["attempts"]]), 6)
+            ids = [s["attempts"][0]["run_id"] for s in self.record["sessions"] if s["attempts"]]
+            self.assertEqual(len(set(ids)), 6)
+
+    def test_external_quota_reserve_prevents_start(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "trace.json"
+            self.assertFalse(can_start(self.record, self.day, other_tokens=100001))
+            self.assertFalse(can_start(self.record, self.day, other_requests=57))
+            self.run_day(path, other_tokens=120000, factory=lambda *_: self.fail("API not allowed"))
+            self.assertEqual(daily_usage(self.record, self.day)["attempts"], 0)
+
+    def test_transient_retry_next_day_and_first_success_selected(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "trace.json"
+            self.run_day(path, factory=lambda c,k,p,g: FakeSession(c,k,429))
+            s = self.record["sessions"][0]
+            self.assertEqual(session_state(s), "retry_pending")
+            self.assertEqual(daily_usage(self.record,self.day)["tokens"], 22000)
+            self.run_day(path, factory=lambda *_: self.fail("No same-day retry"))
+            self.day = "2026-12-20"
+            self.run_day(path)
+            self.assertEqual(len(s["attempts"]), 2)
+            self.assertEqual(s["attempts"][0]["status"], "retry_pending")
+            self.assertEqual(selected_attempt(s)["status"], "completed")
+            self.assertNotEqual(s["attempts"][0]["run_id"], selected_attempt(s)["run_id"])
+
+    def test_invalid_assessment_not_retryable_even_with_prior_provider_error(self):
+        trace = {"turn_status": "completed", "memory_update": {"status": "invalid_assessment"},
+                 "model_trace": {"model_calls": [{"status": "error", "status_code": 429}]}}
+        self.assertFalse(retryable(trace))
+
+    def test_not_retry_invalid_request_and_no_third_attempt(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "trace.json"
+            self.run_day(path, factory=lambda c,k,p,g: FakeSession(c,k,400))
+            s = self.record["sessions"][0]
+            self.assertEqual(session_state(s), "tutor_failed")
+            self.assertEqual(len(s["attempts"]), 1)
+            self.assertFalse(retryable(s["attempts"][0]["turns"][0]))
+        self.record = new_record(self.data,self.protocol,"fake-sha",{"python":"mock"})
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "trace.json"
+            self.run_day(path, factory=lambda c,k,p,g: FakeSession(c,k,429))
+            self.day = "2026-12-20"
+            self.run_day(path, factory=lambda c,k,p,g: FakeSession(c,k,429))
+            s = self.record["sessions"][0]
+            self.assertEqual(session_state(s), "tutor_failed")
+            self.assertEqual(len(s["attempts"]), 2)
+            self.assertIs(selected_attempt(s), s["attempts"][0])
+
+    def test_stale_running_never_rejoins(self):
+        self.record["sessions"][0]["attempts"].append({"attempt_id":"stale","status":"running",
+            "started_at":self.day+"T10:00:00+00:00", "ended_at":None,
+            "run_id":"old", "turns":[], "error":None})
+        with TemporaryDirectory() as tmp:
+            self.run_day(Path(tmp)/"trace.json")
+            s = self.record["sessions"][0]
+            self.assertEqual(session_state(s), "interrupted")
+            self.assertEqual(len(s["attempts"]), 1)
+            self.assertEqual(s["attempts"][0]["run_id"], "old")
+            self.assertGreaterEqual(daily_usage(self.record,self.day)["tokens"],60000)
+
+    def test_review_redacted_stable_and_manifest_guard(self):
+        with TemporaryDirectory() as tmp:
+            self.run_day(Path(tmp)/"trace.json")
+        packet, key = make_review_packet(self.record, self.data)
+        self.assertEqual((packet,key), make_review_packet(self.record,self.data))
+        self.assertEqual(len(packet["items"]),9)
+        self.assertEqual(set(key["items"]), {i["item_id"] for i in packet["items"]})
+        for item in packet["items"]:
+            self.assertEqual(set(item), {"item_id","problem","reference_solution","observed_initial_error",
+                "turn","prior_dialogue","learner_input","reply","candidates","annotation"})
+            self.assertTrue(all(set(c)=={"label","hypothesis"} for c in item["candidates"]))
+            self.assertIsNone(item["annotation"])
+        mutated = deepcopy(self.record)
+        mutated["sessions"].reverse()
+        with self.assertRaises(ValueError):
+            check_record(mutated,self.data,self.protocol,"fake-sha",{"python":"mock"})
+        with self.assertRaises(ValueError):
+            check_record(self.record,self.data,self.protocol,"new-sha",{"python":"mock"})
+        self.record["sessions"][0]["attempts"][0]["turns"][1]["run_id"]="fabricated"
+        with self.assertRaises(ValueError):
+            check_record(self.record,self.data,self.protocol,"fake-sha",{"python":"mock"})
+
+
+if __name__ == "__main__":
+    unittest.main()

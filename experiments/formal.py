@@ -1,0 +1,409 @@
+"""Quota-aware formal runner. Default is dry-run; draft protocol forbids live.
+
+All attempts are kept; a stopped process never joins turns from distinct runs.
+The local budget is a conservative planning guard, not a provider quota counter
+or a guaranteed hard spending limit. Keep the provider's Free Plan enabled.
+"""
+import argparse
+from collections import Counter
+from copy import deepcopy
+from datetime import datetime, timezone
+from hashlib import sha256
+from importlib.metadata import PackageNotFoundError, version
+import json
+from pathlib import Path
+from random import Random
+import subprocess
+import sys
+from time import sleep
+from uuid import uuid4
+
+from experiments.diagnostic_conditions import CONDITIONS
+from experiments.evaluation_metrics import score_session
+from experiments.pilot import save_json, git_revision, observed_usage
+from experiments.research_session import ResearchTutorSession, ResearchTurnError
+from experiments.smoke import LiveProgress
+from experiments.test_dataset import TEST_DATA_PATH, load_test, session_inputs
+
+PROTOCOL_PATH = Path(__file__).with_name("formal_protocol.json")
+DEFAULT_DIR = Path("results/formal/conference_v1")
+VALID_MEMORY = {"applied", "no_change", "no_active_hypotheses"}
+FIXED = {
+    "schema_version": 1, "provider": "groq", "model": "openai/gpt-oss-120b",
+    "temperature": 0.3, "max_tokens": 2048, "min_call_interval": 65,
+    "turns": 3, "repetitions": 1, "order_seed": 42,
+    "memory_updates_enabled": True, "daily_attempt_cap": 3,
+    "daily_token_budget": 160000, "daily_request_budget": 80,
+    "session_token_reserve": 60000, "session_request_reserve": 24,
+    "missing_call_token_reserve": 8000, "retry_max": 1,
+}
+
+
+def now_utc():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def load_protocol(path=PROTOCOL_PATH, dataset_path=TEST_DATA_PATH):
+    p = json.loads(Path(path).read_text(encoding="utf-8"))
+    if set(p) != set(FIXED) | {"dataset_sha256", "status"}:
+        raise ValueError("Unexpected protocol fields")
+    if any(type(p[k]) is not type(v) or p[k] != v for k, v in FIXED.items()):
+        raise ValueError("Protocol configuration differs from planned settings")
+    if p["status"] not in {"draft", "frozen"}:
+        raise ValueError("Unknown protocol status")
+    if p["dataset_sha256"] != sha256(Path(dataset_path).read_bytes()).hexdigest():
+        raise ValueError("Dataset hash differs from protocol")
+    return p
+
+
+def build_schedule(data, seed):
+    """Fixed one-repetition schedule; rotate conditions for positional balance."""
+    rng = Random(seed)
+    ids = sorted(s["scenario_id"] for s in data["scenarios"])
+    rng.shuffle(ids)
+    order = list(CONDITIONS)
+    rng.shuffle(order)
+    schedule = []
+    for n, scenario_id in enumerate(ids):
+        k = n % len(order)
+        for condition in order[k:] + order[:k]:
+            schedule.append({"session_id": f"{scenario_id}:{condition}",
+                             "scenario_id": scenario_id, "condition": condition,
+                             "attempts": []})
+    return schedule
+
+
+def dependency_snapshot():
+    packages = {}
+    for name in ("deepagents", "langchain", "langchain-core", "langchain-groq",
+                 "langgraph", "groq", "pydantic"):
+        try:
+            packages[name] = version(name)
+        except PackageNotFoundError:
+            packages[name] = None
+    return {"python": sys.version.split()[0], "packages": packages}
+
+
+def new_record(data, protocol, revision, deps):
+    if protocol["status"] != "frozen" or not revision:
+        raise ValueError("Formal live runs require frozen protocol and Git revision")
+    return {"experiment_id": uuid4().hex, "purpose": "formal_conference_exploratory",
+            "created_at": now_utc(), "protocol": deepcopy(protocol),
+            "git_revision": revision, "dependencies": deepcopy(deps),
+            "sessions": build_schedule(data, protocol["order_seed"])}
+
+
+def check_record(record, data, protocol, revision, deps):
+    if (record["protocol"] != protocol or record["git_revision"] != revision
+            or record["dependencies"] != deps):
+        raise ValueError("Frozen protocol, code revision or dependencies changed")
+    expected = build_schedule(data, protocol["order_seed"])
+    actual = [{**s, "attempts": []} for s in record["sessions"]]
+    if actual != expected:
+        raise ValueError("Stored manifest order or session identity changed")
+    scenarios = {s["scenario_id"]: s for s in data["scenarios"]}
+    seen_runs = set()
+    for session in record["sessions"]:
+        attempts = session["attempts"]
+        if len(attempts) > 1 + protocol["retry_max"]:
+            raise ValueError("Too many attempts for session")
+        if len(attempts) == 2 and attempts[0]["status"] != "retry_pending":
+            raise ValueError("Retry without recorded eligible failure")
+        for a in attempts:
+            if a["run_id"] is not None:
+                if a["run_id"] in seen_runs or any(t["run_id"] != a["run_id"] for t in a["turns"]):
+                    raise ValueError("Repeated run ID or mixed-run trace")
+                seen_runs.add(a["run_id"])
+            elif a["turns"]:
+                raise ValueError("Trace without attempt run ID")
+            score_session(scenarios[session["scenario_id"]], session["condition"],
+                          a["turns"], planned_turns=protocol["turns"])
+            if a["status"] == "completed" and (len(a["turns"]) != protocol["turns"]
+                    or any(_status(t) != "completed_turn" for t in a["turns"])):
+                raise ValueError("Invalid completed attempt")
+
+
+def selected_attempt(session):
+    """Use first completed attempt, otherwise first attempt, never mix turns."""
+    return next((a for a in session["attempts"] if a["status"] == "completed"),
+                session["attempts"][0] if session["attempts"] else None)
+
+
+def session_state(session):
+    if not session["attempts"]:
+        return "not_started"
+    last = session["attempts"][-1]
+    return "retry_pending" if last["status"] == "retry_pending" else last["status"]
+
+
+def all_attempts(record):
+    return [a for s in record["sessions"] for a in s["attempts"]]
+
+
+def attempt_usage(attempt, protocol):
+    u = observed_usage([attempt])
+    missing = u["observed_model_calls"] - u["calls_with_reported_total_tokens"]
+    token_estimate = (u["reported_total_tokens"] or 0) + missing * protocol["missing_call_token_reserve"]
+    requests = u["observed_model_calls"]
+    # A crash or interrupt may leave an unrecorded in-flight turn. Reserve at
+    # least a full session for local planning, not as measured provider usage.
+    if attempt["status"] in {"running", "interrupted", "runner_failed", "budget_interrupted"}:
+        token_estimate = max(token_estimate, protocol["session_token_reserve"])
+        requests = max(requests, protocol["session_request_reserve"])
+    return token_estimate, requests
+
+
+def daily_usage(record, day):
+    attempts = [a for a in all_attempts(record)
+                if a["started_at"][:10] <= day <= (a.get("ended_at") or day)[:10]]
+    estimates = [attempt_usage(a, record["protocol"]) for a in attempts]
+    return {"attempts": len(attempts), "tokens": sum(t for t, _ in estimates),
+            "requests": sum(r for _, r in estimates)}
+
+
+def can_start(record, day, other_tokens=0, other_requests=0):
+    p = record["protocol"]
+    u = daily_usage(record, day)
+    return (u["attempts"] < p["daily_attempt_cap"]
+            and u["tokens"] + other_tokens + p["session_token_reserve"] <= p["daily_token_budget"]
+            and u["requests"] + other_requests + p["session_request_reserve"] <= p["daily_request_budget"])
+
+
+def retryable(trace):
+    """Only explicit transient provider errors; no retry of bad model outputs."""
+    tutor_failure = (trace.get("turn_status") == "failed"
+                     and (trace.get("error") or {}).get("code") == "agent_invoke_failed")
+    assessor_failure = (trace.get("turn_status") == "completed"
+                        and trace.get("memory_update", {}).get("status") == "assessment_failed")
+    if not (tutor_failure or assessor_failure):
+        return False
+    calls = (trace.get("model_trace") or {}).get("model_calls", [])
+    errors = [c for c in calls if c.get("status") == "error"]
+    if any(c.get("status_code") == 400 for c in errors):
+        return False
+    return any(c.get("status_code") == 429
+               or (type(c.get("status_code")) is int and 500 <= c["status_code"] <= 599)
+               or c.get("error_type") in {"APITimeoutError", "APIConnectionError", "TimeoutError", "ConnectionError"}
+               for c in errors)
+
+
+def _factory(config, condition, protocol, progress):
+    return ResearchTutorSession.from_model(
+        scenario=config, condition=condition, model_name=protocol["model"],
+        provider=protocol["provider"], max_tokens=protocol["max_tokens"],
+        min_call_interval=protocol["min_call_interval"], progress=progress,
+        enable_memory_updates=True)
+
+
+def _status(trace):
+    if trace["turn_status"] != "completed":
+        return "interrupted" if (trace["error"] or {}).get("code") == "interrupted" else "tutor_failed"
+    u = trace["memory_update"]
+    if u["status"] not in VALID_MEMORY or any(e["verdict"] == "not_assessed" for e in u["events"]):
+        return "assessment_incomplete"
+    return "completed_turn"
+
+
+def run_batch(record, data, path, progress, *, other_tokens=0, other_requests=0,
+              factory=_factory, pause=sleep, clock=now_utc):
+    """Run ordered sessions until conservative local budget or a transient error."""
+    if record["protocol"]["status"] != "frozen":
+        raise ValueError("Draft protocol forbids formal runs")
+    p = record["protocol"]
+    scenarios = {s["scenario_id"]: s for s in data["scenarios"]}
+    # A stale running record means process terminated; preserve the prefix.
+    for a in all_attempts(record):
+        if a["status"] == "running":
+            a["status"] = "interrupted"
+            a["ended_at"] = clock()
+            a["error"] = {"code": "stale_running_attempt"}
+    save_json(path, record)
+    for planned in record["sessions"]:
+        state = session_state(planned)
+        if state not in {"not_started", "retry_pending"}:
+            continue
+        if state == "retry_pending" and planned["attempts"][-1]["ended_at"][:10] >= clock()[:10]:
+            progress("Transient failure recorded. Resume on a later UTC day after checking provider quota.")
+            break
+        if not can_start(record, clock()[:10], other_tokens, other_requests):
+            progress("Daily planning guard reached. Resume on a new UTC day.")
+            break
+        if all_attempts(record):
+            progress(f"PACE between sessions: {p['min_call_interval']}s")
+            pause(p["min_call_interval"])
+        if not can_start(record, clock()[:10], other_tokens, other_requests):
+            break
+        attempt = {"attempt_id": uuid4().hex, "status": "running", "started_at": clock(),
+                   "ended_at": None, "run_id": None, "turns": [], "error": None}
+        planned["attempts"].append(attempt)
+        save_json(path, record)
+        scenario = scenarios[planned["scenario_id"]]
+        config, turns = session_inputs(scenario)
+        progress(f"Session {planned['session_id']} attempt {len(planned['attempts'])}")
+        try:
+            session = factory(config, planned["condition"], p, progress)
+            attempt["run_id"] = session.run_id
+            save_json(path, record)
+            for n, learner in enumerate(turns[:p["turns"]], 1):
+                progress(f"Turn {n}/{p['turns']}")
+                try:
+                    trace = session.chat(learner)
+                except ResearchTurnError as exc:
+                    trace = exc.trace
+                attempt["turns"].append(trace)
+                save_json(path, record)
+                state = _status(trace)
+                progress(f"Turn {n}: tutor={trace['turn_status']}; memory={trace['memory_update']['status']}")
+                if state != "completed_turn":
+                    attempt["status"] = state
+                    attempt["error"] = trace["error"] or trace["memory_update"]["error"]
+                    if state != "interrupted" and retryable(trace) and len(planned["attempts"]) <= p["retry_max"]:
+                        attempt["status"] = "retry_pending"
+                    break
+                usage = daily_usage(record, clock()[:10])
+                if n < p["turns"] and (usage["tokens"] + other_tokens > p["daily_token_budget"]
+                                      or usage["requests"] + other_requests > p["daily_request_budget"]):
+                    attempt["status"] = "budget_interrupted"
+                    attempt["error"] = {"code": "local_planning_budget_exceeded"}
+                    break
+            else:
+                score_session(scenario, planned["condition"], attempt["turns"], planned_turns=p["turns"])
+                attempt["status"] = "completed"
+        except KeyboardInterrupt:
+            attempt["status"] = "interrupted"
+            attempt["error"] = {"code": "interrupted"}
+        except Exception as exc:
+            attempt["status"] = "runner_failed"
+            attempt["error"] = {"type": type(exc).__name__}
+        finally:
+            attempt["ended_at"] = clock()
+            save_json(path, record)
+        progress(f"Session status: {attempt['status']}")
+        if attempt["status"] in {"retry_pending", "interrupted", "runner_failed", "budget_interrupted"}:
+            break
+        # Even a second transient attempt must stop the batch (no third retry).
+        if attempt["turns"] and attempt["status"] != "completed" and retryable(attempt["turns"][-1]):
+            break
+    return record
+
+
+def make_review_packet(record, data):
+    """Stable randomized IDs; only selected completed replies, no private labels."""
+    scenarios = {s["scenario_id"]: s for s in data["scenarios"]}
+    items, key = [], {}
+    random = Random(record["protocol"]["order_seed"] + 1)
+    for s in record["sessions"]:
+        a = selected_attempt(s)
+        if a is None:
+            continue
+        scenario = scenarios[s["scenario_id"]]
+        history = []
+        for t in a["turns"]:
+            if t["turn_status"] != "completed":
+                break
+            candidates = [{k: d[k] for k in ("label", "hypothesis")} for d in scenario["diagnoses"].values()]
+            random.shuffle(candidates)
+            ident = sha256(f"{record['experiment_id']}:{t['run_id']}:{t['turn']}".encode()).hexdigest()[:32]
+            items.append({"item_id": ident, "problem": scenario["problem"],
+                          "reference_solution": scenario["ground_truth"]["solution"],
+                          "observed_initial_error": scenario["ground_truth"]["observed_error"],
+                          "turn": t["turn"], "prior_dialogue": deepcopy(history),
+                          "learner_input": t["learner_input"], "reply": t["reply"],
+                          "candidates": candidates, "annotation": None})
+            key[ident] = {"scenario_id": s["scenario_id"], "condition": s["condition"],
+                          "attempt_id": a["attempt_id"], "run_id": t["run_id"], "turn": t["turn"]}
+            history.extend([{"role": "user", "content": t["learner_input"]},
+                            {"role": "assistant", "content": t["reply"]}])
+    random.shuffle(items)
+    return {"purpose": "formal_manual_review", "items": items}, {
+        "purpose": "private_formal_mapping", "experiment_id": record["experiment_id"], "items": key}
+
+
+def show_status(record, day):
+    print("Session states:", dict(Counter(session_state(s) for s in record["sessions"])), flush=True)
+    print("All-attempt usage:", observed_usage(all_attempts(record)), flush=True)
+    print(f"Local planning usage on UTC {day}:", daily_usage(record, day), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run-dir", type=Path, default=DEFAULT_DIR)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--live", action="store_true")
+    mode.add_argument("--status", action="store_true")
+    mode.add_argument("--export-review", action="store_true")
+    parser.add_argument("--finalize-partial", action="store_true",
+                        help="With --export-review, explicitly stop collection and export incomplete coverage")
+    parser.add_argument("--other-tokens", type=int, default=0,
+                        help="Today's token use OUTSIDE this experiment; conservative gross estimate")
+    parser.add_argument("--other-requests", type=int, default=0,
+                        help="Today's calls OUTSIDE this experiment")
+    args = parser.parse_args()
+    if args.finalize_partial and not args.export_review:
+        parser.error("--finalize-partial requires --export-review")
+    if args.other_tokens < 0 or args.other_requests < 0:
+        parser.error("Usage figures cannot be negative")
+    protocol, data = load_protocol(), load_test()
+    path = args.run_dir / "trace.json"
+    if not (args.live or args.status or args.export_review):
+        print(f"Formal protocol: {protocol['status']}; {protocol['provider']}/{protocol['model']}")
+        for i, s in enumerate(build_schedule(data, protocol["order_seed"]), 1):
+            print(f"{i:02d}: {s['session_id']}")
+        print("24 planned sessions, 72 learner turns; at most 3 attempts/UTC day.")
+        print("Dry run: no model calls. Live requires a frozen protocol.")
+        return 0
+    if args.status:
+        if not path.exists():
+            parser.error("No formal trace exists")
+        show_status(json.loads(path.read_text(encoding="utf-8")), now_utc()[:10])
+        return 0
+    if protocol["status"] != "frozen":
+        parser.error("Formal protocol is still draft. No API calls permitted.")
+    revision = git_revision()
+    deps = dependency_snapshot()
+    if not revision:
+        parser.error("A Git checkout is required")
+    if args.live:
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, text=True, check=True).stdout.strip()
+        if dirty:
+            parser.error("Tracked files changed; use the frozen clean revision")
+    args.run_dir.mkdir(parents=True, exist_ok=True)
+    # macOS/Linux advisory lock prevents two local processes using one record.
+    import fcntl
+    with (args.run_dir / ".lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error("Another process is using this run directory")
+        if path.exists():
+            record = json.loads(path.read_text(encoding="utf-8"))
+            check_record(record, data, protocol, revision, deps)
+        elif args.export_review:
+            parser.error("No formal trace exists")
+        else:
+            record = new_record(data, protocol, revision, deps)
+            save_json(path, record)
+        if args.export_review:
+            if not args.finalize_partial and any(session_state(s) in {"not_started", "running", "retry_pending"}
+                                                for s in record["sessions"]):
+                parser.error("Collection incomplete; export after terminal sessions, or explicitly --finalize-partial")
+            packet, key = make_review_packet(record, data)
+            output, private = args.run_dir / "review_packet.json", args.run_dir / "review_key_private.json"
+            if output.exists() or private.exists():
+                parser.error("Review files already exist; do not overwrite annotations")
+            save_json(output, packet)
+            save_json(private, key)
+            print(f"Review items: {len(packet['items'])}; {output}; private mapping: {private}")
+        else:
+            if (args.run_dir / "review_packet.json").exists() or (args.run_dir / "review_key_private.json").exists():
+                parser.error("Review export already exists; collection closed")
+            with LiveProgress() as progress:
+                run_batch(record, data, path, progress, other_tokens=args.other_tokens,
+                          other_requests=args.other_requests)
+        show_status(record, now_utc()[:10])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
