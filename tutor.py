@@ -48,7 +48,9 @@ STRATEGY_NAMES = {
 }
 
 
-def _get_model(model_name: str | None = None) -> ChatOpenAI:
+def _get_model(model_name: str | None = None, *, max_tokens: int = 1024) -> ChatOpenAI:
+    if type(max_tokens) is not int or max_tokens <= 0:
+        raise ValueError("max_tokens must be a positive integer")
     api_key = os.getenv("OPENROUTER_API_KEY", "")
     if not api_key or api_key == "your_openrouter_api_key_here":
         raise ValueError(
@@ -65,7 +67,7 @@ def _get_model(model_name: str | None = None) -> ChatOpenAI:
         base_url=OPENROUTER_BASE_URL,
         api_key=api_key,
         temperature=0.3,
-        max_tokens=1024,
+        max_tokens=max_tokens,
         default_headers={
             "HTTP-Referer": "https://github.com/math-tutor-thesis",
             "X-Title": "Adaptive Math Tutor Thesis",
