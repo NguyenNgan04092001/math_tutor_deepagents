@@ -6,7 +6,9 @@ from unittest.mock import patch
 from types import SimpleNamespace
 
 from experiments.model_trace import ModelTraceRecorder, content_state
-from experiments.research_session import collect_task_events, ResearchTutorSession, ResearchTurnError
+from experiments.research_session import (
+    collect_task_events, collect_tool_events, ResearchTutorSession, ResearchTurnError,
+)
 from experiments import smoke
 from test_research_session import FakeAgent, scenario
 
@@ -23,6 +25,27 @@ class ModelTraceTests(unittest.TestCase):
         self.assertEqual(events[0]["status"], "success")
         self.assertEqual(events[0]["output_state"], "empty")
         self.assertEqual(events[1]["output_state"], "missing")
+
+    def test_direct_solver_tool_attempt_is_not_a_subagent_report(self):
+        messages = [
+            {"role": "assistant", "tool_calls": [
+                {"id": "a", "name": "task", "args": {"subagent_type": "diagnostic"}},
+                {"id": "b", "name": "solver", "args": {"subagent_type": "solver"}},
+                {"id": "c", "name": "task", "args": {"subagent_type": "solver"}},
+            ]},
+            {"role": "tool", "tool_call_id": "a", "status": "success", "content": "Diagnosis"},
+            {"role": "tool", "tool_call_id": "b", "status": "error",
+             "content": "Error: solver is not a valid tool"},
+            {"role": "tool", "tool_call_id": "c", "status": "success", "content": "Solution"},
+        ]
+        all_events = collect_tool_events(messages)
+        self.assertEqual(len(all_events), 3)
+        invalid = all_events[1]
+        self.assertEqual(invalid["tool_name"], "solver")
+        self.assertTrue(invalid["routing_violation"])
+        self.assertEqual(invalid["status"], "error")
+        self.assertIsNone(invalid["agent"])
+        self.assertEqual([e["tool_call_id"] for e in collect_task_events(messages)], ["a", "c"])
 
     def test_content_states(self):
         for value in ("", "  ", [], [{"type": "text", "text": ""}]):
@@ -84,6 +107,7 @@ class ModelTraceTests(unittest.TestCase):
         first = session.chat("First")
         second = session.chat("Second")
         self.assertEqual(len(first["model_trace"]["model_calls"]), 1)
+        self.assertEqual(first["tool_events"][0]["tool_name"], "task")
         self.assertEqual(len(second["model_trace"]["model_calls"]), 1)
         self.assertEqual(first["task_events"][0]["output_state"], "nonempty")
 
