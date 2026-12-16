@@ -197,6 +197,59 @@ class ModelTraceTests(unittest.TestCase):
                 self.assertEqual(raised.exception.trace["error"]["code"], code)
                 self.assertEqual(session.turn_count, 0)
 
+    def test_progress_events_and_callback_role(self):
+        logs = []
+        recorder = ModelTraceRecorder(progress=logs.append)
+        recorder.on_chain_start(None, {}, run_id="root", name="LangGraph")
+        recorder.on_tool_start({"name": "task"}, "private learner input",
+                               run_id="tool", parent_run_id="root",
+                               inputs={"subagent_type": "solver", "description": "private text"})
+        recorder.on_chain_start(None, {}, run_id="child", parent_run_id="tool",
+                                name="solver")
+        recorder.on_chat_model_start(None, [[]], run_id="model", parent_run_id="child")
+        recorder.on_llm_error(RuntimeError("private provider error"), run_id="model")
+        recorder.on_tool_end(SimpleNamespace(status="error"), run_id="tool")
+        self.assertIn("START tool:task/solver", logs[0])
+        self.assertIn("START model:solver", logs[1])
+        self.assertIn("ERROR model:solver", logs[2])
+        self.assertIn("ERROR tool:task/solver", logs[3])
+        self.assertNotIn("private", str(logs))
+        call, = recorder.snapshot()["model_calls"]
+        self.assertEqual(call["agent_role"], "solver")
+        self.assertGreaterEqual(call["duration_seconds"], 0)
+
+    def test_heartbeat_reports_last_event(self):
+        progress = smoke.LiveProgress()
+        with patch("builtins.print") as output:
+            progress("START model:solver")
+            with patch.object(progress.stop_event, "wait", side_effect=[False, True]):
+                progress._heartbeat()
+        self.assertIn("WAIT", output.call_args_list[-1].args[0])
+        self.assertIn("START model:solver", output.call_args_list[-1].args[0])
+        self.assertTrue(output.call_args_list[-1].kwargs["flush"])
+
+    def test_interrupted_smoke_saves_partial_trace(self):
+        class InterruptedAgent:
+            def invoke(self, payload, config):
+                recorder, = config["callbacks"]
+                recorder.on_chat_model_start(None, [[]], run_id="waiting")
+                raise KeyboardInterrupt
+
+        session = ResearchTutorSession(agent=InterruptedAgent(),
+                                       scenario=scenario(), condition="wrong_cross",
+                                       trace_factory=ModelTraceRecorder)
+        with TemporaryDirectory() as tmp:
+            with patch.object(smoke.ResearchTutorSession, "from_model", return_value=session), \
+                 patch("sys.argv", ["smoke", "--model", "openrouter/free",
+                                    "--output-dir", tmp]), \
+                 patch("builtins.print"):
+                self.assertEqual(smoke.main(), 130)
+            saved = json.loads((Path(tmp) / (session.run_id + ".json")).read_text())
+        self.assertEqual(saved["error"]["code"], "interrupted")
+        self.assertEqual(saved["model_trace"]["model_calls"][0]["status"], "started")
+        self.assertEqual(session.turn_count, 0)
+        self.assertEqual(session.messages, [])
+
     def test_smoke_saves_failed_trace_and_returns_nonzero(self):
         class BlankAgent:
             def invoke(self, payload):
