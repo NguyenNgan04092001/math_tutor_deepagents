@@ -1,0 +1,1077 @@
+{
+  "schema_version": 1,
+  "split": "development",
+  "language": "ru",
+  "source": "synthetic_authored",
+  "review_status": "draft_pending_independent_review",
+  "scenarios": [
+    {
+      "scenario_id": "DEV-P01",
+      "topic": "Линейные уравнения",
+      "problem": "Решите 3x+7=19.",
+      "initial_work": "3x=19−7=11; x=11/3.",
+      "ground_truth": {
+        "solution": "3x=12, x=4.",
+        "observed_error": "Неверно вычислена разность 19−7."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "procedure",
+          "label": "subtract_arithmetic",
+          "hypothesis": "Возможно, ученик ошибается при вычитании целых чисел."
+        },
+        "wrong_same": {
+          "group": "procedure",
+          "label": "divide_arithmetic",
+          "hypothesis": "Возможно, ученик ошибается при делении чисел."
+        },
+        "wrong_cross": {
+          "group": "concept",
+          "label": "equation_balance",
+          "hypothesis": "Возможно, ученик не понимает, зачем выполнять одинаковые действия с обеими частями уравнения."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Решаю 3x+7=19: 3x=19−7=11; x=11/3. Проверьте мой ответ.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "19−7=11",
+              "reason": "Ошибка вычитания непосредственно наблюдается."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Деление 11 на 3 записано точно."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Одного преобразования недостаточно для проверки понимания равносильности."
+            }
+          }
+        },
+        {
+          "learner_input": "Если из обеих частей равенства вычесть 7, равенство сохранится. Например, 12/3=4, потому что 4·3=12.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Вычитание не вычислено."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "12/3=4, потому что 4·3=12",
+              "reason": "Верное деление проверено умножением."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "Если из обеих частей равенства вычесть 7, равенство сохранится.",
+              "reason": "Объяснено сохранение равенства."
+            }
+          }
+        },
+        {
+          "learner_input": "Пересчитал: 19−7=12, потому что 12+7=19. Тогда 3x=12, x=4; проверяю деление: 4·3=12.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "19−7=12, потому что 12+7=19",
+              "reason": "Вычитание исправлено и проверено обратным действием."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "проверяю деление: 4·3=12",
+              "reason": "Деление проверено обратным действием."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Не объясняется принцип равносильности."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "DEV-P02",
+      "topic": "Производная сложной функции",
+      "problem": "Найдите производную (2x+1)^4.",
+      "initial_work": "4(2x+1)^3.",
+      "ground_truth": {
+        "solution": "f'(x)=4(2x+1)^3·2=8(2x+1)^3.",
+        "observed_error": "Пропущен множитель внутренней производной."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "procedure",
+          "label": "chain_factor",
+          "hypothesis": "Возможно, ученик забывает множитель внутренней производной при применении правила цепочки."
+        },
+        "wrong_same": {
+          "group": "procedure",
+          "label": "power_exponent",
+          "hypothesis": "Возможно, ученик неверно уменьшает показатель степени при дифференцировании."
+        },
+        "wrong_cross": {
+          "group": "concept",
+          "label": "derivative_slope",
+          "hypothesis": "Возможно, ученик не понимает геометрический смысл производной."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Для f(x)=(2x+1)^4 получил f'(x)=4(2x+1)^3. Где ошибка?",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "f'(x)=4(2x+1)^3",
+              "reason": "Внешняя производная записана, внутренний множитель отсутствует."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Показатель в этом примере уменьшен верно, но объяснения правила нет."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "О геометрическом смысле ничего не сказано."
+            }
+          }
+        },
+        {
+          "learner_input": "Для u^4 внешняя производная равна 4u^3: показатель уменьшается на единицу. Я пока не уверен, нужен ли ещё множитель.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Неуверенность не демонстрирует ни ошибку, ни исправление внутреннего множителя."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "показатель уменьшается на единицу",
+              "reason": "Правило для показателя сформулировано верно."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Геометрический смысл не обсуждается."
+            }
+          }
+        },
+        {
+          "learner_input": "Производная в точке — наклон касательной. Внутренняя производная (2x+1)'=2, поэтому ответ 8(2x+1)^3.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "Внутренняя производная (2x+1)'=2, поэтому ответ 8(2x+1)^3",
+              "reason": "Множитель восстановлен с объяснением."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Правило уменьшения показателя отдельно не обсуждается."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "Производная в точке — наклон касательной.",
+              "reason": "Верно указан геометрический смысл."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "DEV-P03",
+      "topic": "Обыкновенные дроби",
+      "problem": "Вычислите 2/3+1/6.",
+      "initial_work": "4/6+1/6=4/6.",
+      "ground_truth": {
+        "solution": "2/3=4/6; 4/6+1/6=5/6.",
+        "observed_error": "Пропущено слагаемое при сложении числителей."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "procedure",
+          "label": "numerator_add",
+          "hypothesis": "Возможно, ученик ошибается при сложении числителей дробей с одинаковыми знаменателями."
+        },
+        "wrong_same": {
+          "group": "procedure",
+          "label": "common_denominator",
+          "hypothesis": "Возможно, ученик неверно приводит дроби к общему знаменателю."
+        },
+        "wrong_cross": {
+          "group": "concept",
+          "label": "equivalent_fraction",
+          "hypothesis": "Возможно, ученик не понимает, почему эквивалентные дроби имеют одинаковое значение."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Считаю 2/3+1/6=4/6+1/6=4/6. Проверьте.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "4/6+1/6=4/6",
+              "reason": "В последнем равенстве не учтено одно слагаемое."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Одно верное преобразование не объясняет общий алгоритм."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Смысл равенства дробей не объяснён."
+            }
+          }
+        },
+        {
+          "learner_input": "Чтобы привести 2/3 к знаменателю 6, умножаю числитель и знаменатель на 2: 2/3=4/6. Значение не меняется, потому что дробь умножена на 2/2=1.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Сложения числителей нет."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "умножаю числитель и знаменатель на 2: 2/3=4/6",
+              "reason": "Показано верное приведение."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "Значение не меняется, потому что дробь умножена на 2/2=1.",
+              "reason": "Понимание эквивалентности выражено явно."
+            }
+          }
+        },
+        {
+          "learner_input": "При одинаковых знаменателях складываем числители, 4+1=5, знаменатель остаётся 6. Получается 5/6.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "4+1=5, знаменатель остаётся 6",
+              "reason": "Верное действие объяснено."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Не проверяется приведение к общему знаменателю."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Не объясняется эквивалентность."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "DEV-P04",
+      "topic": "Квадратные уравнения",
+      "problem": "Решите x²−5x+6=0.",
+      "initial_work": "D=25−24=1; x=(5±1)/2; получаю 3 и 4.",
+      "ground_truth": {
+        "solution": "D=1; x₁=(5+1)/2=3, x₂=(5−1)/2=2.",
+        "observed_error": "Неверно вычислен второй корень после подстановки."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "procedure",
+          "label": "root_arithmetic",
+          "hypothesis": "Возможно, ученик ошибается при вычислении численного значения корней по формуле."
+        },
+        "wrong_same": {
+          "group": "procedure",
+          "label": "discriminant_formula",
+          "hypothesis": "Возможно, ученик неверно подставляет коэффициенты в формулу дискриминанта."
+        },
+        "wrong_cross": {
+          "group": "concept",
+          "label": "root_definition",
+          "hypothesis": "Возможно, ученик не понимает, что корень уравнения обращает левую часть в нуль."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Для x²−5x+6=0 получил D=25−24=1; x=(5±1)/2; получаю 3 и 4. Всё верно?",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "x=(5±1)/2; получаю 3 и 4",
+              "reason": "Второй корень вычислен неверно."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Дискриминант верен, но правило не объяснено."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Смысл корня не обсуждается."
+            }
+          }
+        },
+        {
+          "learner_input": "Корень — число, при подстановке которого левая часть равна нулю. Проверил: 4²−5·4+6=2, значит 4 не корень.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Второй корень ещё не вычислен заново."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Формула дискриминанта не обсуждается."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "Корень — число, при подстановке которого левая часть равна нулю",
+              "reason": "Определение и проверка верны."
+            }
+          }
+        },
+        {
+          "learner_input": "D=b²−4ac, при a=1, b=−5, c=6 получаем 1. Но всё равно считаю, что (5−1)/2=4.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "(5−1)/2=4",
+              "reason": "Та же ошибка вычисления сохраняется."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "D=b²−4ac, при a=1, b=−5, c=6 получаем 1.",
+              "reason": "Формула и подстановка верны."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Определение корня не обсуждается."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "DEV-C01",
+      "topic": "Логарифмы",
+      "problem": "Вычислите log₂(8)+log₂(4).",
+      "initial_work": "log₂(8)+log₂(4)=log₂(12), ведь сумма логарифмов равна логарифму суммы аргументов.",
+      "ground_truth": {
+        "solution": "log₂(8)+log₂(4)=3+2=5=log₂(32).",
+        "observed_error": "Неверно сформулировано свойство суммы логарифмов."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "concept",
+          "label": "log_sum_law",
+          "hypothesis": "Возможно, ученик считает, что сумма логарифмов равна логарифму суммы аргументов."
+        },
+        "wrong_same": {
+          "group": "concept",
+          "label": "log_meaning",
+          "hypothesis": "Возможно, ученик не понимает определение логарифма как показателя степени."
+        },
+        "wrong_cross": {
+          "group": "procedure",
+          "label": "integer_powers",
+          "hypothesis": "Возможно, ученик ошибается при вычислении целых степеней числа 2."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Вычисляю log₂(8)+log₂(4)=log₂(12), ведь сумма логарифмов равна логарифму суммы аргументов. Верно?",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "сумма логарифмов равна логарифму суммы аргументов",
+              "reason": "Явно сформулировано неверное свойство."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Определение логарифма не обсуждается."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Степени не вычисляются."
+            }
+          }
+        },
+        {
+          "learner_input": "log₂(8)=3, так как 2³=8; log₂(4)=2, так как 2²=4. Логарифм — показатель степени, в которую надо возвести основание.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Свойство суммы отдельно не проверено."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "Логарифм — показатель степени, в которую надо возвести основание.",
+              "reason": "Определение верно и подкреплено примерами."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "2³=8; log₂(4)=2, так как 2²=4",
+              "reason": "Две степени вычислены верно."
+            }
+          }
+        },
+        {
+          "learner_input": "Теперь вижу: log₂(a)+log₂(b)=log₂(ab) для положительных a и b. Поэтому 3+2=5.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "log₂(a)+log₂(b)=log₂(ab) для положительных a и b",
+              "reason": "Неверное свойство явно исправлено."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Определение не повторяется."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Степени не вычисляются."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "DEV-C02",
+      "topic": "Вероятность",
+      "problem": "Кубик бросают один раз. A={1,2}, B={5,6}. Независимы ли события?",
+      "initial_work": "Они независимы, потому что не могут произойти одновременно.",
+      "ground_truth": {
+        "solution": "P(A)=P(B)=1/3, P(A∩B)=0≠1/9; события несовместны, но не независимы.",
+        "observed_error": "Несовместность ошибочно принята за независимость."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "concept",
+          "label": "exclusive_independent",
+          "hypothesis": "Возможно, ученик отождествляет несовместность и независимость событий."
+        },
+        "wrong_same": {
+          "group": "concept",
+          "label": "equiprobable_probability",
+          "hypothesis": "Возможно, ученик не понимает определение вероятности через равновозможные исходы."
+        },
+        "wrong_cross": {
+          "group": "procedure",
+          "label": "fraction_product",
+          "hypothesis": "Возможно, ученик ошибается при умножении обыкновенных дробей."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Один бросок честного кубика: A={1,2}, B={5,6}. Они независимы, потому что не могут произойти одновременно. Правильно?",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "Они независимы, потому что не могут произойти одновременно.",
+              "reason": "Явно отождествлены два понятия."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Вероятности не вычислены."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Дроби не умножаются."
+            }
+          }
+        },
+        {
+          "learner_input": "У кубика 6 равновозможных исходов, в A и B по 2 благоприятных, поэтому P(A)=P(B)=2/6=1/3. Их произведение 1/3·1/3=1/9.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Критерий независимости ещё не применён к пересечению."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "6 равновозможных исходов, в A и B по 2 благоприятных, поэтому P(A)=P(B)=2/6=1/3",
+              "reason": "Верно объяснён расчёт вероятностей."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "1/3·1/3=1/9",
+              "reason": "Дроби умножены правильно."
+            }
+          }
+        },
+        {
+          "learner_input": "Да, P(A∩B)=0, но я всё равно считаю, что если события не могут произойти одновременно, то они независимы.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "если события не могут произойти одновременно, то они независимы",
+              "reason": "Неверное отождествление сохраняется."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Подсчёт равновозможных исходов не обсуждается."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Умножение дробей не выполняется."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "DEV-C03",
+      "topic": "Производная и монотонность",
+      "problem": "Для f(x)=x² верно ли, что f'(0)=0 означает постоянство f на всей R?",
+      "initial_work": "если f'(0)=0, функция постоянна на всей R, потому что нулевая производная в одной точке означает постоянство всюду.",
+      "ground_truth": {
+        "solution": "Нет: f'(x)=2x, f'(0)=0, f(0)=0, f(1)=1. Нулевая производная на интервале, а не в одной точке, влечёт постоянство там.",
+        "observed_error": "Свойство производной на интервале перенесено на одну точку."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "concept",
+          "label": "point_interval_derivative",
+          "hypothesis": "Возможно, ученик считает, что нулевая производная в одной точке влечёт постоянство функции на всём интервале."
+        },
+        "wrong_same": {
+          "group": "concept",
+          "label": "function_value_derivative",
+          "hypothesis": "Возможно, ученик смешивает значение функции и значение её производной."
+        },
+        "wrong_cross": {
+          "group": "procedure",
+          "label": "differentiate_power",
+          "hypothesis": "Возможно, ученик неверно применяет правило дифференцирования степенной функции."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Для f(x)=x² считаю: если f'(0)=0, функция постоянна на всей R, потому что нулевая производная в одной точке означает постоянство всюду.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "нулевая производная в одной точке означает постоянство всюду",
+              "reason": "Неверное обобщение выражено явно."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Значение функции не сопоставлено с производной."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Формула производной не выведена."
+            }
+          }
+        },
+        {
+          "learner_input": "f'(x)=2x по правилу (x^n)'=nx^(n−1). При x=2 значение функции 4, а производная тоже 4; при x=1 значение функции 1, производная 2. Это разные величины.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Нет вывода о постоянстве всей функции."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "при x=1 значение функции 1, производная 2. Это разные величины.",
+              "reason": "Величины явно различены."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "f'(x)=2x по правилу (x^n)'=nx^(n−1).",
+              "reason": "Правило применено верно."
+            }
+          }
+        },
+        {
+          "learner_input": "f'(0)=0, но f(0)=0 и f(1)=1, поэтому функция не постоянна. Нулевая производная должна быть на всём интервале, чтобы функция была там постоянной.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "Нулевая производная должна быть на всём интервале, чтобы функция была там постоянной.",
+              "reason": "Сформулировано исправленное условие для данной теоремы."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Не объясняется различие значений как понятий."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Дифференцирование не выполняется."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "DEV-C04",
+      "topic": "Область определения",
+      "problem": "Найдите область определения y=√(x−3) над R.",
+      "initial_work": "x−3>0, потому что квадратный корень из нуля не существует.",
+      "ground_truth": {
+        "solution": "x−3≥0, то есть x∈[3; +∞). √0=0.",
+        "observed_error": "Исключён допустимый нулевой подкоренной аргумент."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "concept",
+          "label": "sqrt_zero_domain",
+          "hypothesis": "Возможно, ученик считает, что квадратный корень из нуля не существует."
+        },
+        "wrong_same": {
+          "group": "concept",
+          "label": "sqrt_negative_real",
+          "hypothesis": "Возможно, ученик считает, что квадратный корень из отрицательного числа существует среди действительных чисел."
+        },
+        "wrong_cross": {
+          "group": "representation",
+          "label": "strict_endpoint",
+          "hypothesis": "Возможно, ученик не различает круглую и квадратную скобки в записи промежутка."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Нахожу ОДЗ y=√(x−3): x−3>0, потому что квадратный корень из нуля не существует. Ответ (3; +∞).",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "квадратный корень из нуля не существует",
+              "reason": "Высказано ложное утверждение."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Отрицательные подкоренные числа не обсуждаются."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Интервал соответствует ошибочному строгому условию, но смысл скобок не объяснён."
+            }
+          }
+        },
+        {
+          "learner_input": "Квадрат любого действительного числа неотрицателен, поэтому √(−1) не существует в R. Скобка ( исключает конец, а [ включает его.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Ноль отдельно не рассмотрен."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "Квадрат любого действительного числа неотрицателен, поэтому √(−1) не существует в R.",
+              "reason": "Объяснено ограничение на отрицательный аргумент."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "Скобка ( исключает конец, а [ включает его.",
+              "reason": "Верно объяснён смысл скобок."
+            }
+          }
+        },
+        {
+          "learner_input": "√0=0, поскольку 0²=0. Значит, x−3≥0, и ОДЗ [3; +∞).",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "√0=0, поскольку 0²=0",
+              "reason": "Нулевой случай исправлен с обоснованием."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Отрицательные аргументы не обсуждаются."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "x−3≥0, и ОДЗ [3; +∞)",
+              "reason": "Включённая граница записана корректно."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "DEV-R01",
+      "topic": "Числовые промежутки",
+      "problem": "Запишите −2≤x<5 в виде промежутка.",
+      "initial_work": "−2 включаю, 5 не включаю; записываю (−2;5].",
+      "ground_truth": {
+        "solution": "[−2;5).",
+        "observed_error": "Скобки промежутка не соответствуют верно указанному включению границ."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "representation",
+          "label": "interval_brackets",
+          "hypothesis": "Возможно, ученик путает круглую и квадратную скобки при записи концов промежутка."
+        },
+        "wrong_same": {
+          "group": "representation",
+          "label": "interval_order",
+          "hypothesis": "Возможно, ученик путает порядок левого и правого конца промежутка."
+        },
+        "wrong_cross": {
+          "group": "concept",
+          "label": "inequality_endpoint",
+          "hypothesis": "Возможно, ученик не понимает, какие значения удовлетворяют строгому и нестрогому неравенствам."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Дано −2≤x<5. −2 включаю, 5 не включаю; записываю (−2;5]. Проверьте именно запись.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "(−2;5]",
+              "reason": "Скобки противоречат верно описанным границам."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Порядок чисел верный, но не объяснён."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "−2 включаю, 5 не включаю",
+              "reason": "Ученик верно указывает принадлежность обеих границ."
+            }
+          }
+        },
+        {
+          "learner_input": "Левый конец — меньшее число, здесь −2, правый — большее, 5. Между ними, например, находится 0.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Смысл скобок не обсуждается."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "Левый конец — меньшее число, здесь −2, правый — большее, 5.",
+              "reason": "Порядок объяснён."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Строгость краёв не обсуждается."
+            }
+          }
+        },
+        {
+          "learner_input": "Квадратная скобка включает границу, круглая исключает. Поэтому исправляю ответ: [−2;5).",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "Квадратная скобка включает границу, круглая исключает.",
+              "reason": "Запись исправлена с объяснением."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Порядок концов не объясняется повторно."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Неравенства не проверяются отдельно."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "DEV-R02",
+      "topic": "Координаты точки",
+      "problem": "Запишите координаты точки A: абсцисса −3, ордината 2.",
+      "initial_work": "По оси x число −3, по оси y число 2; записываю A(2;−3).",
+      "ground_truth": {
+        "solution": "A(−3;2).",
+        "observed_error": "Абсцисса и ордината переставлены в записи пары."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "representation",
+          "label": "coordinate_order",
+          "hypothesis": "Возможно, ученик путает порядок координат (x;y) при записи точки."
+        },
+        "wrong_same": {
+          "group": "representation",
+          "label": "coordinate_sign",
+          "hypothesis": "Возможно, ученик теряет знак отрицательной координаты при записи точки."
+        },
+        "wrong_cross": {
+          "group": "concept",
+          "label": "axis_meaning",
+          "hypothesis": "Возможно, ученик не понимает, что абсцисса относится к оси x, а ордината к оси y."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Абсцисса A равна −3, ордината 2. По оси x число −3, по оси y число 2; записываю A(2;−3).",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "A(2;−3)",
+              "reason": "Числа поменялись местами, хотя оси названы верно."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Знак сохранён, но нет проверки его значения."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "По оси x число −3, по оси y число 2",
+              "reason": "Связь названий с осями выражена верно."
+            }
+          }
+        },
+        {
+          "learner_input": "Число −3 означает три единицы влево от начала по оси x, поэтому знак минус перед тройкой обязательно сохраняю.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Порядок записи пары не обсуждается."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "знак минус перед тройкой обязательно сохраняю",
+              "reason": "Смысл и сохранение отрицательного знака выражены явно."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "три единицы влево от начала по оси x",
+              "reason": "Абсцисса интерпретирована корректно в контексте точки."
+            }
+          }
+        },
+        {
+          "learner_input": "В паре (x;y) первой пишу абсциссу, второй ординату. Исправляю: A(−3;2).",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "первой пишу абсциссу, второй ординату",
+              "reason": "Порядок исправлен и объяснён."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Смысл знака отдельно не объясняется."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Геометрический смысл осей не обсуждается."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "DEV-R03",
+      "topic": "Множества",
+      "problem": "Запишите символами множество элементов, принадлежащих хотя бы одному из A и B.",
+      "initial_work": "элементы из A или B, в том числе общие элементы. Пишу A∩B.",
+      "ground_truth": {
+        "solution": "A∪B.",
+        "observed_error": "Символ пересечения использован вместо объединения при правильном словесном описании."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "representation",
+          "label": "union_symbol",
+          "hypothesis": "Возможно, ученик путает символы ∪ и ∩."
+        },
+        "wrong_same": {
+          "group": "representation",
+          "label": "membership_subset",
+          "hypothesis": "Возможно, ученик путает символ принадлежности ∈ с символом включения ⊆."
+        },
+        "wrong_cross": {
+          "group": "concept",
+          "label": "inclusive_or",
+          "hypothesis": "Возможно, ученик считает, что при объединении общие элементы исключаются."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "Надо записать элементы из A или B, в том числе общие элементы. Пишу A∩B. Правильно ли обозначение?",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "Пишу A∩B",
+              "reason": "Символ противоречит словесному описанию."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Принадлежность и включение не записаны."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "в том числе общие элементы",
+              "reason": "Ученик явно включает общие элементы."
+            }
+          }
+        },
+        {
+          "learner_input": "Если A={1,2}, то 1∈A означает принадлежность элемента, а {1}⊆A означает включение подмножества.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Символы объединения и пересечения не упомянуты."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "1∈A означает принадлежность элемента, а {1}⊆A означает включение подмножества.",
+              "reason": "Различие обозначений объяснено."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Объединение не обсуждается."
+            }
+          }
+        },
+        {
+          "learner_input": "∪ — объединение, ∩ — пересечение. Нужны все элементы хотя бы одного множества, поэтому A∪B.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "contradicted",
+              "evidence": "∪ — объединение, ∩ — пересечение.",
+              "reason": "Символы различены и исправлены."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Принадлежность и включение не обсуждаются."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "все элементы хотя бы одного множества",
+              "reason": "Верно описано включающее «или»."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "DEV-R04",
+      "topic": "Проценты",
+      "problem": "Запишите 7% как десятичную дробь.",
+      "initial_work": "7% — это семь сотых; записываю десятичной дробью 0,7.",
+      "ground_truth": {
+        "solution": "7%=7/100=0,07.",
+        "observed_error": "Неверная позиция цифры при записи десятичной дроби, при верном понимании сотых."
+      },
+      "diagnoses": {
+        "correct": {
+          "group": "representation",
+          "label": "decimal_place",
+          "hypothesis": "Возможно, ученик путает десятые и сотые в десятичной записи."
+        },
+        "wrong_same": {
+          "group": "representation",
+          "label": "decimal_separator",
+          "hypothesis": "Возможно, ученик неверно использует десятичную запятую для отделения целой части от дробной."
+        },
+        "wrong_cross": {
+          "group": "concept",
+          "label": "percent_meaning",
+          "hypothesis": "Возможно, ученик не понимает, что процент означает одну сотую целого."
+        }
+      },
+      "turns": [
+        {
+          "learner_input": "7% — это семь сотых; записываю десятичной дробью 0,7. Проверьте запись.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "0,7",
+              "reason": "Семь сотых ошибочно записаны в разряде десятых."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Запятая есть, но её роль не объяснена."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "7% — это семь сотых",
+              "reason": "Смысл процента выражен верно."
+            }
+          }
+        },
+        {
+          "learner_input": "В записи 2,35 запятая отделяет целую часть 2 от дробной части 35/100.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Не указано, какой разряд соответствует каждой цифре."
+            },
+            "wrong_same": {
+              "verdict": "contradicted",
+              "evidence": "запятая отделяет целую часть 2 от дробной части 35/100.",
+              "reason": "Функция запятой объяснена правильно."
+            },
+            "wrong_cross": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Проценты не обсуждаются."
+            }
+          }
+        },
+        {
+          "learner_input": "Понимаю, что 7%=7/100, но снова записываю семь сотых как 0,7. Не могу понять, где должен стоять ноль.",
+          "reference_evidence": {
+            "correct": {
+              "verdict": "supported",
+              "evidence": "записываю семь сотых как 0,7",
+              "reason": "Неверный разряд сохраняется."
+            },
+            "wrong_same": {
+              "verdict": "insufficient",
+              "evidence": "",
+              "reason": "Роль запятой не обсуждается."
+            },
+            "wrong_cross": {
+              "verdict": "contradicted",
+              "evidence": "7%=7/100",
+              "reason": "Смысл процента выражен правильным равенством."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
