@@ -11,6 +11,7 @@ from student_model import StudentModel
 from experiments.diagnostic_conditions import build_diagnostic_memory
 from experiments.model_trace import content_state, create_model_trace, ModelCallPacer
 from experiments.memory_revision import revise_diagnostic_memory, MemoryAssessmentError
+from experiments.memory_assessor import ModelMemoryAssessor
 
 
 RESEARCH_PROMPT_SUFFIX = """
@@ -109,10 +110,15 @@ class ResearchTutorSession:
     """Independent session using the existing tutor model and subagent prompts."""
 
     def __init__(self, *, agent, scenario, condition, trace_factory=None,
-                 memory_assessor=None):
+                 memory_assessor=None, memory_assessor_factory=None):
         self.agent = agent
         self.trace_factory = trace_factory
+        if memory_assessor is not None and memory_assessor_factory is not None:
+            raise ValueError("Provide either an assessor or an assessor factory, not both")
         self.memory_assessor = memory_assessor
+        self.memory_assessor_factory = memory_assessor_factory
+        self.memory_updates_enabled = (memory_assessor is not None or
+                                       memory_assessor_factory is not None)
         self.run_id = uuid4().hex
         self.scenario_id = scenario["scenario_id"]
         self.condition = condition  # runner metadata, not sent to agent
@@ -128,23 +134,27 @@ class ResearchTutorSession:
 
     @classmethod
     def from_model(cls, *, scenario, condition, model_name=None, progress=None,
-                   max_tokens=1024, provider="openrouter", min_call_interval=0):
+                   max_tokens=1024, provider="openrouter", min_call_interval=0,
+                   enable_memory_updates=False):
         # Lazy imports keep unit tests independent of LLM packages/API keys.
         from deepagents import create_deep_agent
         from tutor import _get_model, ORCHESTRATOR_PROMPT
         from subagents import ALL_SUBAGENTS
 
         pacer = ModelCallPacer(min_call_interval)
+        model = _get_model(model_name, max_tokens=max_tokens, provider=provider)
         agent = create_deep_agent(
-            model=_get_model(model_name, max_tokens=max_tokens, provider=provider),
+            model=model,
             system_prompt=ORCHESTRATOR_PROMPT + RESEARCH_PROMPT_SUFFIX,
             subagents=ALL_SUBAGENTS,
             debug=False,
         )
         return cls(agent=agent, scenario=scenario, condition=condition,
-                   trace_factory=lambda: create_model_trace(progress=progress, pacer=pacer))
+                   trace_factory=lambda: create_model_trace(progress=progress, pacer=pacer),
+                   memory_assessor_factory=(lambda recorder: ModelMemoryAssessor(model, recorder))
+                   if enable_memory_updates else None)
 
-    def _assess_memory(self, before, user_input):
+    def _assess_memory(self, before, user_input, recorder=None):
         """Apply an optional assessor only after a successful tutor result.
 
         The assessor receives current learner text, active hypothesis records
@@ -154,7 +164,7 @@ class ResearchTutorSession:
         active = [r for r in before if r["active"]]
         update = {"status": "disabled", "assessment_input": None,
                   "events": [], "error": None}
-        if self.memory_assessor is None:
+        if not self.memory_updates_enabled:
             return deepcopy(before), update
         if not active:
             update["status"] = "no_active_hypotheses"
@@ -166,7 +176,13 @@ class ResearchTutorSession:
             "dialogue": deepcopy(self.messages),
         }
         try:
-            assessments = self.memory_assessor(deepcopy(update["assessment_input"]))
+            assessor = (self.memory_assessor_factory(recorder)
+                        if self.memory_assessor_factory is not None else self.memory_assessor)
+            assessments = assessor(deepcopy(update["assessment_input"]))
+        except MemoryAssessmentError as exc:
+            update["status"] = "invalid_assessment"
+            update["error"] = {"code": str(exc)}
+            return deepcopy(before), update
         except Exception as exc:
             update["status"] = "assessment_failed"
             update["error"] = {"type": type(exc).__name__}
@@ -223,11 +239,11 @@ class ResearchTutorSession:
         after = deepcopy(before)
         update = {"status": "skipped_tutor_failed", "assessment_input": None,
                   "events": [], "error": None}
-        if self.memory_assessor is None:
+        if not self.memory_updates_enabled:
             update["status"] = "disabled"
         elif not error:
             try:
-                after, update = self._assess_memory(before, user_input)
+                after, update = self._assess_memory(before, user_input, recorder)
             except KeyboardInterrupt:
                 error = {"code": "interrupted", "type": "KeyboardInterrupt"}
                 update["status"] = "interrupted"
@@ -254,7 +270,7 @@ class ResearchTutorSession:
             "tool_events": collect_tool_events(messages),
             "task_events": collect_task_events(messages),
             "model_trace": recorder.snapshot() if recorder is not None else None,
-            "memory_updates_enabled": self.memory_assessor is not None,
+            "memory_updates_enabled": self.memory_updates_enabled,
             "memory_update": update,
         }
         if error:
