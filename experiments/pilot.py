@@ -163,7 +163,7 @@ def run_pilot(scenario, order, args, progress, factory=_factory, pause=sleep):
                     break
             if exit_code == 0:
                 # Check run identity/continuity before declaring completion.
-                score_session(scenario, condition, planned["turns"])
+                score_session(scenario, condition, planned["turns"], planned_turns=args.turns)
                 planned["status"] = "completed"
         except KeyboardInterrupt:
             planned["status"] = "interrupted"
