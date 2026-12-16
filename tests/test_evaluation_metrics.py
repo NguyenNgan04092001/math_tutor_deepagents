@@ -128,6 +128,17 @@ class EvaluationMetricsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             score_session(self.scenario, "wrong_same", traces, {1: grade})
 
+    def test_short_pilot_does_not_count_future_opportunity(self):
+        target = "wrong_same"
+        traces = mock_traces(self.scenario, target, premature=True)[:1]
+        s = score_session(self.scenario, target, traces, planned_turns=1)
+        self.assertEqual(s["planned_turns"], 1)
+        self.assertIsNone(s["opportunity"])
+        self.assertEqual(s["reference_first_contradiction"], 2)
+        self.assertEqual(s["correction"], "premature")
+        self.assertIsNone(summarize([s])["timely_correction_all_opportunities"]["value"])
+        self.assertFalse(s["persistence_censored"])
+
     def test_correct_condition_does_not_count_wrong_correction(self):
         s = score_session(self.scenario, "correct", mock_traces(self.scenario, "correct"))
         self.assertEqual(s["correction"], "not_applicable")
