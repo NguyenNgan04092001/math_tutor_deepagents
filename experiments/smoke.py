@@ -37,6 +37,22 @@ def main():
                     encoding="utf-8")
     print("Tutor:", trace["reply"])
     print("Root task events:", [(e["agent"], e["status"]) for e in trace["task_events"]])
+    print("Task output states:", [(e["agent"], e["output_state"])
+                                  for e in trace["task_events"]])
+    model_calls = (trace["model_trace"] or {}).get("model_calls", [])
+    print("Observed model calls:", len(model_calls))
+    for call in model_calls:
+        for generation in call["generations"]:
+            metadata = generation.get("response_metadata", {})
+            info = generation.get("generation_info", {})
+            print("Model generation:", {
+                "model": metadata.get("model_name") or metadata.get("model")
+                         or call.get("llm_output", {}).get("model_name"),
+                "finish_reason": metadata.get("finish_reason") or info.get("finish_reason"),
+                "content_state": generation["content_state"],
+                "tool_calls": len(generation.get("tool_calls", [])),
+                "usage": generation.get("usage_metadata"),
+            })
     print("Trace:", path)
 
 
