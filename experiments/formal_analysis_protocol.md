@@ -128,3 +128,27 @@ selection rules are unchanged. Keep both historical trace backups and audit
 entries. The smaller reserve may increase risk of incomplete sessions; report
 coverage, all technical failures, and these changes transparently. Local
 estimates do not guarantee provider quota or billing behavior.
+
+## Independent V2 protocol after technical diagnosis (2026-12-17)
+
+V1 collection was closed after five attempts (two completed, two tool-use
+400 failures, one connection failure awaiting retry). A separate development
+trace reproduced a hallucinated `json` tool. In a second one-turn development
+probe, clearing Diagnostic's tools and enabling Groq JSON-object response
+mode completed the tutor and memory pipeline. This motivates a substantive
+post-freeze technical configuration change, not merely a scheduling amendment.
+
+Freeze V2 before its first formal call. Run the entire same six-scenario,
+four-condition, three-turn schedule independently: 24 sessions, 72 planned
+turns, no V1 data import, no selection between V1 and V2 outputs. The only
+agent request configuration change is Diagnostic's tool surface and response
+format; no model, prompt, learner scripts, memory policy, scoring rubric,
+retry rules, order, or quota settings change. Network errors remain possible.
+Use V2 as the main exploratory analysis set, report V1 separately as
+technical feasibility and attrition history (not additional observations).
+The same authored scenario set was exposed to V1 before V2, so V2 is a
+technical rerun, not a completely untouched independent holdout; error
+categories were inspected for debugging, not used to optimize pedagogical
+scores. Report this, the one successful development probe, remaining
+coverage, missingness and semantic-review limitations explicitly. Neither
+V1 success nor V2 technical success establishes teaching effectiveness.

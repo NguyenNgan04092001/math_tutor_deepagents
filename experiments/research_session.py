@@ -12,6 +12,7 @@ from experiments.diagnostic_conditions import build_diagnostic_memory
 from experiments.model_trace import content_state, create_model_trace, ModelCallPacer
 from experiments.memory_revision import revise_diagnostic_memory, MemoryAssessmentError
 from experiments.memory_assessor import ModelMemoryAssessor
+from experiments.diagnostic_json import LEGACY_MODE, configure_subagents
 
 
 RESEARCH_PROMPT_SUFFIX = """
@@ -135,7 +136,7 @@ class ResearchTutorSession:
     @classmethod
     def from_model(cls, *, scenario, condition, model_name=None, progress=None,
                    max_tokens=1024, provider="openrouter", min_call_interval=0,
-                   enable_memory_updates=False):
+                   enable_memory_updates=False, diagnostic_mode=LEGACY_MODE):
         # Lazy imports keep unit tests independent of LLM packages/API keys.
         from deepagents import create_deep_agent
         from tutor import _get_model, ORCHESTRATOR_PROMPT
@@ -146,7 +147,7 @@ class ResearchTutorSession:
         agent = create_deep_agent(
             model=model,
             system_prompt=ORCHESTRATOR_PROMPT + RESEARCH_PROMPT_SUFFIX,
-            subagents=ALL_SUBAGENTS,
+            subagents=configure_subagents(ALL_SUBAGENTS, diagnostic_mode, provider),
             debug=False,
         )
         return cls(agent=agent, scenario=scenario, condition=condition,

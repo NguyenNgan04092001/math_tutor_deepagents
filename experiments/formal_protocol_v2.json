@@ -1,0 +1,22 @@
+{
+  "schema_version": 2,
+  "status": "frozen",
+  "dataset_sha256": "84b8dd3af1e06659fefc4b0e6be459d75d4fb59877a768c2df0e2989ad2dd95b",
+  "provider": "groq",
+  "model": "openai/gpt-oss-120b",
+  "temperature": 0.3,
+  "max_tokens": 2048,
+  "min_call_interval": 65,
+  "turns": 3,
+  "repetitions": 1,
+  "order_seed": 42,
+  "memory_updates_enabled": true,
+  "daily_attempt_cap": 24,
+  "daily_token_budget": 195000,
+  "daily_request_budget": 95,
+  "session_token_reserve": 45000,
+  "session_request_reserve": 24,
+  "missing_call_token_reserve": 8000,
+  "retry_max": 1,
+  "diagnostic_mode": "json_object_no_tools"
+}

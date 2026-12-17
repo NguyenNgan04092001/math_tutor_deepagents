@@ -19,6 +19,7 @@ from time import sleep
 from uuid import uuid4
 
 from experiments.diagnostic_conditions import CONDITIONS
+from experiments.diagnostic_json import LEGACY_MODE, JSON_MODE
 from experiments.evaluation_metrics import score_session
 from experiments.pilot import save_json, git_revision, observed_usage
 from experiments.research_session import ResearchTutorSession, ResearchTurnError
@@ -27,6 +28,8 @@ from experiments.test_dataset import TEST_DATA_PATH, load_test, session_inputs
 
 PROTOCOL_PATH = Path(__file__).with_name("formal_protocol.json")
 DEFAULT_DIR = Path("results/formal/conference_v1")
+V2_PROTOCOL_PATH = Path(__file__).with_name("formal_protocol_v2.json")
+V2_DEFAULT_DIR = Path("results/formal/conference_v2")
 VALID_MEMORY = {"applied", "no_change", "no_active_hypotheses"}
 FIXED = {
     "schema_version": 1, "provider": "groq", "model": "openai/gpt-oss-120b",
@@ -38,16 +41,21 @@ FIXED = {
     "missing_call_token_reserve": 8000, "retry_max": 1,
 }
 
+V2_FIXED = {**FIXED, "schema_version": 2, "diagnostic_mode": JSON_MODE}
+
 
 def now_utc():
     return datetime.now(timezone.utc).isoformat()
 
 
-def load_protocol(path=PROTOCOL_PATH, dataset_path=TEST_DATA_PATH):
+def load_protocol(path=PROTOCOL_PATH, dataset_path=TEST_DATA_PATH, *, protocol_version=1):
+    if protocol_version not in {1, 2}:
+        raise ValueError("Unsupported protocol version")
+    fixed = FIXED if protocol_version == 1 else V2_FIXED
     p = json.loads(Path(path).read_text(encoding="utf-8"))
-    if set(p) != set(FIXED) | {"dataset_sha256", "status"}:
+    if set(p) != set(fixed) | {"dataset_sha256", "status"}:
         raise ValueError("Unexpected protocol fields")
-    if any(type(p[k]) is not type(v) or p[k] != v for k, v in FIXED.items()):
+    if any(type(p[k]) is not type(v) or p[k] != v for k, v in fixed.items()):
         raise ValueError("Protocol configuration differs from planned settings")
     if p["status"] not in {"draft", "frozen"}:
         raise ValueError("Unknown protocol status")
@@ -87,7 +95,8 @@ def dependency_snapshot():
 def new_record(data, protocol, revision, deps):
     if protocol["status"] != "frozen" or not revision:
         raise ValueError("Formal live runs require frozen protocol and Git revision")
-    return {"experiment_id": uuid4().hex, "purpose": "formal_conference_exploratory",
+    return {"experiment_id": uuid4().hex, "purpose": ("formal_conference_exploratory_v2" if protocol["schema_version"] == 2
+                        else "formal_conference_exploratory"),
             "created_at": now_utc(), "protocol": deepcopy(protocol),
             "git_revision": revision, "dependencies": deepcopy(deps),
             "sessions": build_schedule(data, protocol["order_seed"])}
@@ -192,7 +201,8 @@ def _factory(config, condition, protocol, progress):
         scenario=config, condition=condition, model_name=protocol["model"],
         provider=protocol["provider"], max_tokens=protocol["max_tokens"],
         min_call_interval=protocol["min_call_interval"], progress=progress,
-        enable_memory_updates=True)
+        enable_memory_updates=True,
+        diagnostic_mode=protocol.get("diagnostic_mode", LEGACY_MODE))
 
 
 def _status(trace):
@@ -413,9 +423,12 @@ def show_status(record, day):
     print(f"Local planning usage on UTC {day}:", daily_usage(record, day), flush=True)
 
 
-def main():
+def main(*, protocol_version=1):
+    if protocol_version not in {1, 2}:
+        raise ValueError("Unsupported protocol version")
+    v2 = protocol_version == 2
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run-dir", type=Path, default=DEFAULT_DIR)
+    parser.add_argument("--run-dir", type=Path, default=V2_DEFAULT_DIR if v2 else DEFAULT_DIR)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--live", action="store_true")
     mode.add_argument("--status", action="store_true")
@@ -424,19 +437,33 @@ def main():
     mode.add_argument("--export-review", action="store_true")
     parser.add_argument("--finalize-partial", action="store_true",
                         help="With --export-review, explicitly stop collection and export incomplete coverage")
-    parser.add_argument("--other-tokens", type=int, default=0,
+    parser.add_argument("--other-tokens", type=int, default=None if v2 else 0,
                         help="Today's token use OUTSIDE this experiment; conservative gross estimate")
-    parser.add_argument("--other-requests", type=int, default=0,
+    parser.add_argument("--other-requests", type=int, default=None if v2 else 0,
                         help="Today's calls OUTSIDE this experiment")
     args = parser.parse_args()
     if args.finalize_partial and not args.export_review:
         parser.error("--finalize-partial requires --export-review")
-    if args.other_tokens < 0 or args.other_requests < 0:
+    if any(n is not None and n < 0 for n in (args.other_tokens, args.other_requests)):
         parser.error("Usage figures cannot be negative")
-    protocol, data = load_protocol(), load_test()
+    if v2 and (args.amend_schedule or args.amend_quota):
+        parser.error("V2 starts independently; do not migrate V1 results")
+    if v2 and args.run_dir.resolve() == DEFAULT_DIR.resolve():
+        parser.error("V2 cannot use the V1 run directory")
+    if v2 and args.live and (args.other_tokens is None or args.other_requests is None):
+        parser.error("V2 live requires explicit --other-tokens and --other-requests for today's usage outside V2")
+    if v2 and args.live and (DEFAULT_DIR / "trace.json").exists():
+        old = json.loads((DEFAULT_DIR / "trace.json").read_text(encoding="utf-8"))
+        used = daily_usage(old, now_utc()[:10])
+        if args.other_tokens < used["tokens"] or args.other_requests < used["requests"]:
+            parser.error(f"External usage must include V1 today: at least {used['tokens']} tokens and {used['requests']} requests, plus other usage")
+    protocol = load_protocol(V2_PROTOCOL_PATH, protocol_version=2) if v2 else load_protocol()
+    data = load_test()
     path = args.run_dir / "trace.json"
     if not (args.live or args.status or args.export_review or args.amend_schedule or args.amend_quota):
-        print(f"Formal protocol: {protocol['status']}; {protocol['provider']}/{protocol['model']}")
+        print(f"Formal protocol V{protocol_version}: {protocol['status']}; {protocol['provider']}/{protocol['model']}")
+        if v2:
+            print("Diagnostic mode:", protocol["diagnostic_mode"])
         for i, s in enumerate(build_schedule(data, protocol["order_seed"]), 1):
             print(f"{i:02d}: {s['session_id']}")
         print("24 planned sessions, 72 learner turns; daily estimated budget 195k tokens / 95 requests, subject to session reservations.")
@@ -449,6 +476,8 @@ def main():
         return 0
     if protocol["status"] != "frozen":
         parser.error("Formal protocol is still draft. No API calls permitted.")
+    if not v2 and args.live:
+        parser.error("V1 collection closed after technical diagnosis; use experiments.formal_v2 for independent V2")
     revision = git_revision()
     deps = dependency_snapshot()
     if not revision:

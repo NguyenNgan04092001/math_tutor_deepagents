@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from experiments.development_dataset import DATA_PATH, load_development, session_inputs
 from experiments.diagnostic_conditions import CONDITIONS
+from experiments.diagnostic_json import LEGACY_MODE, JSON_MODE
 from experiments.evaluation_metrics import score_session
 from experiments.research_session import ResearchTutorSession, ResearchTurnError
 from experiments.smoke import LiveProgress
@@ -99,7 +100,8 @@ def _factory(config, condition, args, progress):
     return ResearchTutorSession.from_model(
         scenario=config, condition=condition, model_name=args.model,
         provider=args.provider, max_tokens=args.max_tokens, progress=progress,
-        min_call_interval=args.min_call_interval, enable_memory_updates=True)
+        min_call_interval=args.min_call_interval, enable_memory_updates=True,
+        diagnostic_mode=getattr(args, "diagnostic_mode", LEGACY_MODE))
 
 
 def run_pilot(scenario, order, args, progress, factory=_factory, pause=sleep):
@@ -116,6 +118,7 @@ def run_pilot(scenario, order, args, progress, factory=_factory, pause=sleep):
         "model": args.model, "max_tokens": args.max_tokens,
         "min_call_interval": args.min_call_interval, "planned_turns_per_session": args.turns,
         "order_seed": args.seed, "memory_updates_enabled": True,
+        "diagnostic_mode": getattr(args, "diagnostic_mode", LEGACY_MODE),
         "sessions": [{"condition": c, "status": "not_started", "turns": [], "error": None}
                      for c in order],
     }
@@ -204,8 +207,11 @@ def main():
     parser.add_argument("--max-tokens", type=int, default=2048)
     parser.add_argument("--min-call-interval", type=float, default=65)
     parser.add_argument("--output-dir", default="results/pilot")
+    parser.add_argument("--diagnostic-mode", choices=(LEGACY_MODE, JSON_MODE), default=LEGACY_MODE)
     parser.add_argument("--live", action="store_true", help="Explicitly allow model calls")
     args = parser.parse_args()
+    if args.diagnostic_mode == JSON_MODE and args.provider != "groq":
+        parser.error("JSON diagnostic mode requires Groq")
     if args.max_tokens <= 0 or not isfinite(args.min_call_interval) or args.min_call_interval < 0:
         parser.error("Invalid max-tokens or min-call-interval")
     try:
@@ -214,7 +220,7 @@ def main():
         parser.error(str(exc))
     print("Development pilot plan:", scenario["scenario_id"], order, flush=True)
     print(f"Planned {len(order)} sessions, {len(order)*args.turns} learner turns; "
-          f"{args.provider}/{args.model}; min interval {args.min_call_interval}s", flush=True)
+          f"{args.provider}/{args.model}; min interval {args.min_call_interval}s; diagnostic={args.diagnostic_mode}", flush=True)
     if not args.live:
         print("Dry run: no model calls. Add --live to execute this small plan.", flush=True)
         return 0

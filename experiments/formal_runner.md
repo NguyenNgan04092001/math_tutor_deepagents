@@ -1,4 +1,8 @@
-# Formal conference runner — frozen (step 13e)
+# Formal conference runner — historical V1 and independent V2 (step 14)
+
+**Current collection uses V2.** V1 is preserved and closed after technical
+failures; its commands below describe the historical protocol. Do not migrate
+V1 attempts. See the V2 section at the end for the current commands.
 
 This runner is separate from the development pilot. It uses the held-out six
 scenarios, 24 independent sessions and 72 planned learner turns, with one run
@@ -99,3 +103,56 @@ The second audit records the complete changed budget fields and both revisions.
 Continue with the usual `--live` in the same directory. Do not retry terminal
 400 failures or launch more sessions once a planning guard stops the batch.
 Account for any usage outside this experiment, as described above.
+
+## V2: diagnostic JSON mode, independent collection (2026-12-17)
+
+The formal V1 run stopped after five attempts (two completed, two terminal
+Diagnostic HTTP 400 tool-use errors, one transient Orchestrator connection
+error marked retry_pending). The development-only probe on DEV-P02,
+wrong_same, one turn, reproduced a 400: the model attempted a tool named
+`json`, which was not in the supplied filesystem tool list. A second
+development probe applied a Diagnostic-only wrap_model_call middleware
+that clears request tools and uses Groq `response_format={"type":"json_object"}`.
+It completed the same turn (6 observed model calls, 14,752 reported tokens).
+Technical probe IDs in the operator's local results: 
+`0cc3e522688f4650937b71d380c9a987` (failure) and
+`54011e5d649a4055a40c666f22cbbd4f` (completed). These are not test results.
+The exact failed generations of the two historical V1 400s were not saved,
+so the reproduced failure is evidence, not proof of their identical cause.
+A single successful probe is not a reliability guarantee.
+
+The opt-in `json_object_no_tools` implementation is in diagnostic_json.py.
+It adjusts requests only for Diagnostic; all prompts, other agents, model,
+temperature, max output, memory, call pacing, failure policy, scheduling
+reservations and scoring remain unchanged. V2's schema is 2, protocol is
+`formal_protocol_v2.json`, and the default run directory is
+`results/formal/conference_v2` (fresh trace; no V1 import). The old
+`results/formal/conference_v1` and both backups must remain intact.
+V1 status is still available via `python -m experiments.formal --status`.
+V1 live collection is closed on this revision.
+
+From the updated clean repository root:
+- `python -m unittest discover -s tests -v` (offline)
+- `python -m experiments.formal_v2` (dry run, no API calls)
+- `python -m experiments.formal_v2 --live --other-tokens N --other-requests R`
+- `python -m experiments.formal_v2 --status`
+- `python -m experiments.formal_v2 --export-review` (when terminal, or explicitly
+  finalize partial coverage as above).
+
+V2 live requires explicit today's UTC usage outside V2; include V1 and all
+development/debug calls. The default V1 trace is checked against the supplied
+values so the operator cannot underestimate its recorded usage. Do not count
+V2 calls twice. On 2026-12-17 the observed pre-V2 logs imply a conservative
+local estimate of 140,007 tokens and 42 requests outside V2
+(114,351/34 from V1, 10,904/2 from failed dev probe, 14,752/6 from fixed probe).
+This is a lower bound if other calls were made; compare the provider dashboard
+and increase for any additional usage. On a new UTC day with no other usage,
+pass `--other-tokens 0 --other-requests 0`. Keep Groq Free active and avoid
+concurrent runs. V2's planning guard can start a session only with the full
+45k-token/24-request reservation available; it is not a provider quota counter.
+
+An optional development run for the checked-in mode is
+`python -m experiments.pilot --scenario DEV-C01 --conditions wrong_same --turns 1 --diagnostic-mode json_object_no_tools --output-dir results/technical_v2 --live`.
+Count its calls as outside V2. No additional tuning on the test set. Preserve
+all V2 terminal technical failures under the same retry rules and report
+coverage; do not silently modify the protocol if more failures occur.
