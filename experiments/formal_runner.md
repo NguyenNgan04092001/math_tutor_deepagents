@@ -156,3 +156,46 @@ An optional development run for the checked-in mode is
 Count its calls as outside V2. No additional tuning on the test set. Preserve
 all V2 terminal technical failures under the same retry rules and report
 coverage; do not silently modify the protocol if more failures occur.
+
+## V2 accounting-only reconciliation (2026-12-17)
+
+The first V2 session completed 3/3 learner turns with 14 reported calls and
+36,372 tokens. The conservative combined planning total was 176,379, whereas
+the operator's refreshed Groq Dashboard showed approximately 145,000 tokens
+for the UTC day. Earlier dashboard observations lagged the reported usage.
+
+A scheduling-only amendment enables the operator to provide a fresh,
+rounded-up whole-account dashboard total for the current UTC day. No protocol
+field changes: 195k daily planning budget, 95 requests, 45k/24 session reserve,
+8k missing-call reserve for subsequent calls, and all scientific settings and
+failure rules remain unchanged. The V2 revision is explicitly migrated offline
+with an exact backup, not restarted:
+
+`python -m experiments.formal_v2 --amend-provider-quota`
+
+This checks the original V2 revision, identical protocol and dependencies,
+and existing attempt continuity; saves
+`trace.before_provider_quota_amendment.json` byte-for-byte, and records the
+revision change. No calls are made. Do not overwrite or migrate V1.
+
+Only after confirming the dashboard is refreshed (it can lag), same UTC date,
+same project/model quota, all other usage included, and Free Plan still active,
+use for example:
+
+`python -m experiments.formal_v2 --live --provider-tokens 146000 --provider-utc-day 2026-12-17 --other-requests 42`
+
+The 146k is a rounded-up operator input based on approximately 145k displayed,
+not an independently verified API reading. Refresh and use a higher number if
+needed; add all other requests. Do not supply --other-tokens in the same
+command. The snapshot includes V2 and is recorded before any new attempts.
+The runner subtracts already-accounted V2 local usage once when calculating
+effective outside token use (never negative), rejects a total below recorded
+V1/V2 reported tokens, and rejects stale totals relative to previous snapshots
+and subsequent reported V2 usage. Future calls still add their local usage and
+missing-call reserves. Request planning remains conservative. Preserve raw
+usage, all attempts, and accounting audit entries. With a 146k baseline,
+49k planning headroom remains; the 45k reserve allows one more ordinary
+session, then the usual guard applies. This is not a guaranteed provider
+quota or cost cap. No concurrent usage; never upgrade from Free to use this
+runner. On a new UTC day with no outside use, use the normal
+`--live --other-tokens 0 --other-requests 0` command.

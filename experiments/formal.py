@@ -170,6 +170,58 @@ def daily_usage(record, day):
             "requests": sum(r for _, r in estimates)}
 
 
+def reported_daily_tokens(record, day):
+    """Known observed tokens; do not treat reserve estimates as measured usage."""
+    if record is None:
+        return 0
+    attempts = [a for a in all_attempts(record)
+                if a["started_at"][:10] <= day <= (a.get("ended_at") or day)[:10]]
+    return observed_usage(attempts)["reported_total_tokens"] or 0
+
+
+def reconcile_provider_quota(record, old_record, day, total_tokens, other_requests):
+    """Use a fresh operator-reported whole-account daily total as this run's baseline.
+
+    Keep the local reserve for all subsequent calls. Never erase historical usage.
+    The dashboard total is an operator input, not a provider API verification.
+    """
+    if record["protocol"]["schema_version"] != 2:
+        raise ValueError("Provider snapshot is only supported for V2")
+    if type(total_tokens) is not int or total_tokens < 0:
+        raise ValueError("Provider total must be a nonnegative integer")
+    if type(other_requests) is not int or other_requests < 0:
+        raise ValueError("Other requests must be a nonnegative integer")
+    if any(a["status"] == "running" for a in all_attempts(record)):
+        raise ValueError("Cannot reconcile quota while an attempt is recorded as running")
+    local = daily_usage(record, day)
+    known_v1 = reported_daily_tokens(old_record, day)
+    known_v2 = reported_daily_tokens(record, day)
+    if total_tokens < known_v1 + known_v2:
+        raise ValueError("Dashboard total is below the recorded reported tokens; refresh and round up")
+    if old_record is not None and other_requests < daily_usage(old_record, day)["requests"]:
+        raise ValueError("Outside request count must include V1")
+    previous = record.get("provider_quota_snapshots", [])
+    for snapshot in previous:
+        if snapshot["utc_day"] == day:
+            since = max(0, known_v2 - snapshot["v2_reported_tokens_before"])
+            if total_tokens < snapshot["operator_reported_total_tokens"] + since:
+                raise ValueError("Dashboard total is stale relative to a previous snapshot and subsequent V2 calls")
+    outside = max(0, total_tokens - local["tokens"])
+    snapshot = {
+        "utc_time": now_utc(), "utc_day": day,
+        "source": "operator_reported_provider_dashboard_total",
+        "operator_reported_total_tokens": total_tokens,
+        "v1_reported_tokens": known_v1,
+        "v2_reported_tokens_before": known_v2,
+        "v2_planning_tokens_before": local["tokens"],
+        "effective_other_tokens": outside,
+        "other_requests": other_requests,
+        "attempts_at_snapshot": len(all_attempts(record)),
+    }
+    record.setdefault("provider_quota_snapshots", []).append(snapshot)
+    return outside, snapshot
+
+
 def can_start(record, day, other_tokens=0, other_requests=0):
     p = record["protocol"]
     u = daily_usage(record, day)
@@ -417,6 +469,42 @@ def amend_quota_schedule(path, data, protocol, revision, deps):
     return record
 
 
+V2_FREEZE_REVISION = "5989a0a23c8cb193805a2b1087653f1902ab1e1f"
+
+
+def amend_provider_quota(path, data, protocol, revision, deps):
+    """Scheduling-only V2 revision change; immutable backup, no model calls."""
+    raw = path.read_bytes()
+    record = json.loads(raw)
+    if protocol["status"] != "frozen" or protocol["schema_version"] != 2 or revision == V2_FREEZE_REVISION:
+        raise ValueError("Provider quota amendment requires the new V2 revision")
+    if record.get("provider_quota_amendment"):
+        check_record(record, data, protocol, revision, deps)
+        return record
+    check_record(record, data, protocol, V2_FREEZE_REVISION, deps)
+    if any(a["status"] == "running" for a in all_attempts(record)):
+        raise ValueError("Cannot amend while an attempt is recorded as running")
+    backup = path.with_name("trace.before_provider_quota_amendment.json")
+    if backup.exists():
+        if backup.read_bytes() != raw:
+            raise ValueError("Original V2 trace backup does not match; do not overwrite")
+    else:
+        with backup.open("xb") as file:
+            file.write(raw)
+    record["provider_quota_amendment"] = {
+        "utc_time": now_utc(), "reason": "Reconcile local estimates with operator-reported refreshed dashboard totals; scheduling only",
+        "old_git_revision": record["git_revision"], "new_git_revision": revision,
+        "original_trace_sha256": sha256(raw).hexdigest(),
+        "original_trace_backup": backup.name,
+        "attempts_at_amendment": len(all_attempts(record)),
+        "protocol_unchanged": True,
+    }
+    record["git_revision"] = revision
+    check_record(record, data, protocol, revision, deps)
+    save_json(path, record)
+    return record
+
+
 def show_status(record, day):
     print("Session states:", dict(Counter(session_state(s) for s in record["sessions"])), flush=True)
     print("All-attempt usage:", observed_usage(all_attempts(record)), flush=True)
@@ -434,33 +522,43 @@ def main(*, protocol_version=1):
     mode.add_argument("--status", action="store_true")
     mode.add_argument("--amend-schedule", action="store_true", help="Offline one-time scheduling amendment; keep all attempts")
     mode.add_argument("--amend-quota", action="store_true", help="Offline second scheduling amendment; keep all attempts")
+    mode.add_argument("--amend-provider-quota", action="store_true", help="Offline V2 accounting-only revision amendment")
     mode.add_argument("--export-review", action="store_true")
     parser.add_argument("--finalize-partial", action="store_true",
                         help="With --export-review, explicitly stop collection and export incomplete coverage")
     parser.add_argument("--other-tokens", type=int, default=None if v2 else 0,
                         help="Today's token use OUTSIDE this experiment; conservative gross estimate")
+    parser.add_argument("--provider-tokens", type=int, help="Fresh, rounded-up UTC-day dashboard total for ALL usage, including V2; V2 live only")
+    parser.add_argument("--provider-utc-day", help="UTC date of the confirmed dashboard total (YYYY-MM-DD)")
     parser.add_argument("--other-requests", type=int, default=None if v2 else 0,
                         help="Today's calls OUTSIDE this experiment")
     args = parser.parse_args()
     if args.finalize_partial and not args.export_review:
         parser.error("--finalize-partial requires --export-review")
-    if any(n is not None and n < 0 for n in (args.other_tokens, args.other_requests)):
+    if any(n is not None and n < 0 for n in (args.other_tokens, args.other_requests, args.provider_tokens)):
         parser.error("Usage figures cannot be negative")
+    if args.amend_provider_quota and not v2:
+        parser.error("Provider quota amendment is V2-only")
+    if args.provider_tokens is not None or args.provider_utc_day is not None:
+        if (not v2 or not args.live or args.provider_tokens is None
+                or args.provider_utc_day != now_utc()[:10] or args.other_tokens is not None):
+            parser.error("Use --provider-tokens and today's --provider-utc-day together with V2 --live, instead of --other-tokens")
     if v2 and (args.amend_schedule or args.amend_quota):
         parser.error("V2 starts independently; do not migrate V1 results")
     if v2 and args.run_dir.resolve() == DEFAULT_DIR.resolve():
         parser.error("V2 cannot use the V1 run directory")
-    if v2 and args.live and (args.other_tokens is None or args.other_requests is None):
-        parser.error("V2 live requires explicit --other-tokens and --other-requests for today's usage outside V2")
+    if v2 and args.live and ((args.other_tokens is None and args.provider_tokens is None) or args.other_requests is None):
+        parser.error("V2 live requires explicit --other-tokens or --provider-tokens, and --other-requests")
+    old = None
     if v2 and args.live and (DEFAULT_DIR / "trace.json").exists():
         old = json.loads((DEFAULT_DIR / "trace.json").read_text(encoding="utf-8"))
         used = daily_usage(old, now_utc()[:10])
-        if args.other_tokens < used["tokens"] or args.other_requests < used["requests"]:
+        if (args.provider_tokens is None and args.other_tokens < used["tokens"]) or args.other_requests < used["requests"]:
             parser.error(f"External usage must include V1 today: at least {used['tokens']} tokens and {used['requests']} requests, plus other usage")
     protocol = load_protocol(V2_PROTOCOL_PATH, protocol_version=2) if v2 else load_protocol()
     data = load_test()
     path = args.run_dir / "trace.json"
-    if not (args.live or args.status or args.export_review or args.amend_schedule or args.amend_quota):
+    if not (args.live or args.status or args.export_review or args.amend_schedule or args.amend_quota or args.amend_provider_quota):
         print(f"Formal protocol V{protocol_version}: {protocol['status']}; {protocol['provider']}/{protocol['model']}")
         if v2:
             print("Diagnostic mode:", protocol["diagnostic_mode"])
@@ -482,7 +580,7 @@ def main(*, protocol_version=1):
     deps = dependency_snapshot()
     if not revision:
         parser.error("A Git checkout is required")
-    if args.live or args.amend_schedule or args.amend_quota:
+    if args.live or args.amend_schedule or args.amend_quota or args.amend_provider_quota:
         dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
                                capture_output=True, text=True, check=True).stdout.strip()
         if dirty:
@@ -495,13 +593,14 @@ def main(*, protocol_version=1):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             parser.error("Another process is using this run directory")
-        if args.amend_schedule or args.amend_quota:
+        if args.amend_schedule or args.amend_quota or args.amend_provider_quota:
             if not path.exists():
                 parser.error("No existing formal trace to amend")
             if (args.run_dir / "review_packet.json").exists() or (args.run_dir / "review_key_private.json").exists():
                 parser.error("Review export already exists; collection closed")
             try:
-                migration = amend_quota_schedule if args.amend_quota else amend_daily_schedule
+                migration = (amend_provider_quota if args.amend_provider_quota else
+                             amend_quota_schedule if args.amend_quota else amend_daily_schedule)
                 record = migration(path, data, protocol, revision, deps)
             except ValueError as exc:
                 parser.error(str(exc))
@@ -530,8 +629,21 @@ def main(*, protocol_version=1):
         else:
             if (args.run_dir / "review_packet.json").exists() or (args.run_dir / "review_key_private.json").exists():
                 parser.error("Review export already exists; collection closed")
+            other_tokens = args.other_tokens
+            if args.provider_tokens is not None:
+                day = now_utc()[:10]
+                if day != args.provider_utc_day:
+                    parser.error("UTC day changed; refresh the provider dashboard")
+                try:
+                    other_tokens, snapshot = reconcile_provider_quota(
+                        record, old, day, args.provider_tokens, args.other_requests)
+                except ValueError as exc:
+                    parser.error(str(exc))
+                save_json(path, record)
+                print("Provider quota snapshot:", snapshot, flush=True)
+                print("Starting planning total:", snapshot["v2_planning_tokens_before"] + other_tokens, flush=True)
             with LiveProgress() as progress:
-                run_batch(record, data, path, progress, other_tokens=args.other_tokens,
+                run_batch(record, data, path, progress, other_tokens=other_tokens,
                           other_requests=args.other_requests)
         show_status(record, now_utc()[:10])
     return 0

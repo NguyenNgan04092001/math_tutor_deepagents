@@ -152,3 +152,17 @@ categories were inspected for debugging, not used to optimize pedagogical
 scores. Report this, the one successful development probe, remaining
 coverage, missingness and semantic-review limitations explicitly. Neither
 V1 success nor V2 technical success establishes teaching effectiveness.
+
+## V2 accounting-only logistical amendment (2026-12-17)
+
+After one completed V2 session, the operator reported a refreshed daily
+provider total of approximately 145k tokens, substantially below the
+conservative 176,379-token local planning estimate with missing-call reserves.
+To utilize remaining free quota, the runner gained an explicit audited
+operator-reported dashboard snapshot option, with the same 195k/95 planning
+budgets and 45k/24 per-session reserves. No protocol fields, agent configuration,
+prompts, model, schedule, metrics, retry or selection rules change. V2 attempts
+remain in the same experiment manifest, with a byte-for-byte backup and both
+revisions recorded. The dashboard snapshot is an accounting input, not a
+measured research outcome or guaranteed hard quota; report this logistical
+change transparently alongside other post-freeze deviations.
