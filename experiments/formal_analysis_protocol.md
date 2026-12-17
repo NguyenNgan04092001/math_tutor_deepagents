@@ -114,3 +114,17 @@ and the amendment is recorded in its successor manifest, including both
 revisions and the original trace hash. Report this scheduling deviation in
 the paper. Run time/date remain potential nuisance factors; collection may
 finish earlier, but the quota checks can stop it before four attempts.
+
+## Second documented logistical deviation (2026-12-17)
+
+After the fourth attempt (two completed sessions and two technical failures
+in total), the operator requested more efficient use of the free daily quota.
+The local administrative attempt ceiling increased from 4 to 24, gross-token
+planning budget from 160k to 195k, request budget from 80 to 95, and session
+token reserve decreased from 60k to 45k. This is a post-freeze logistical
+change, not a change to the planned sample or scientific estimands. All
+other settings, order, model, prompts, memory, assessment, retry policy and
+selection rules are unchanged. Keep both historical trace backups and audit
+entries. The smaller reserve may increase risk of incomplete sessions; report
+coverage, all technical failures, and these changes transparently. Local
+estimates do not guarantee provider quota or billing behavior.

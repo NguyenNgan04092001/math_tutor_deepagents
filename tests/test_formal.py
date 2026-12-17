@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 from experiments.formal import (load_protocol, build_schedule, new_record, check_record,
     run_batch, daily_usage, can_start, selected_attempt, session_state, make_review_packet,
-    retryable, main, amend_daily_schedule, ORIGINAL_FREEZE_REVISION)
+    retryable, main, amend_daily_schedule, ORIGINAL_FREEZE_REVISION, amend_quota_schedule,
+    FIRST_SCHEDULING_REVISION, PREVIOUS_BUDGET)
 from experiments.test_dataset import load_test
 from experiments.diagnostic_conditions import CONDITIONS
 from experiments.research_session import ResearchTutorSession, ResearchTurnError
@@ -92,16 +93,16 @@ class FormalTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "trace.json"
             self.run_day(path)
-            self.assertEqual(daily_usage(self.record, self.day), {"attempts": 3, "tokens": 126000, "requests": 36})
+            self.assertEqual(daily_usage(self.record, self.day), {"attempts": 4, "tokens": 168000, "requests": 48})
             self.record = json.loads(path.read_text())
             check_record(self.record, self.data, self.protocol, "fake-sha", {"python": "mock"})
             self.run_day(path)
-            self.assertEqual(len([s for s in self.record["sessions"] if s["attempts"]]), 3)
+            self.assertEqual(len([s for s in self.record["sessions"] if s["attempts"]]), 4)
             self.day = "2026-12-20"
             self.run_day(path)
-            self.assertEqual(len([s for s in self.record["sessions"] if s["attempts"]]), 6)
+            self.assertEqual(len([s for s in self.record["sessions"] if s["attempts"]]), 8)
             ids = [s["attempts"][0]["run_id"] for s in self.record["sessions"] if s["attempts"]]
-            self.assertEqual(len(set(ids)), 6)
+            self.assertEqual(len(set(ids)), 8)
 
     def test_amend_schedule_preserves_trace_and_uses_fourth_attempt(self):
         class LowUsageSession(FakeSession):
@@ -111,6 +112,7 @@ class FormalTests(unittest.TestCase):
                     call["generations"][0]["usage_metadata"]["total_tokens"] = 1000
                 return t
         low = lambda c,k,p,g: LowUsageSession(c,k)
+        self.protocol = {**self.protocol, **PREVIOUS_BUDGET}
         old = {**self.protocol, "daily_attempt_cap": 3}
         deps = {"python": "mock"}
         self.record = new_record(self.data, old, ORIGINAL_FREEZE_REVISION, deps)
@@ -134,6 +136,7 @@ class FormalTests(unittest.TestCase):
             self.assertFalse(can_start(self.record,self.day))
 
     def test_amend_rejects_changed_settings_or_dependencies(self):
+        self.protocol = {**self.protocol, **PREVIOUS_BUDGET}
         old = {**self.protocol, "daily_attempt_cap":3, "max_tokens":1024}
         deps = {"python":"mock"}
         record = new_record(self.data, old, ORIGINAL_FREEZE_REVISION, deps)
@@ -150,12 +153,51 @@ class FormalTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 amend_daily_schedule(path,self.data,self.protocol,"new-sha",{"python":"other"})
 
+    def test_quota_amendment_preserves_both_audits_and_continues_same_day(self):
+        class LowUsageSession(FakeSession):
+            def chat(self, learner):
+                t = super().chat(learner)
+                for call in t["model_trace"]["model_calls"]:
+                    call["generations"][0]["usage_metadata"]["total_tokens"] = 1000
+                return t
+        low = lambda c,k,p,g: LowUsageSession(c,k)
+        deps = {"python": "mock"}
+        previous = {**self.protocol, **PREVIOUS_BUDGET}
+        initial = {**previous, "daily_attempt_cap": 3}
+        self.record = new_record(self.data, initial, ORIGINAL_FREEZE_REVISION, deps)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "trace.json"
+            self.run_day(path, factory=low)
+            self.record = amend_daily_schedule(path, self.data, previous, FIRST_SCHEDULING_REVISION, deps)
+            original_backup = (path.parent / "trace.before_schedule_amendment.json").read_bytes()
+            self.run_day(path, factory=low)
+            before = deepcopy(self.record)
+            raw = path.read_bytes()
+            self.assertEqual(daily_usage(before, self.day)["attempts"], 4)
+            self.assertFalse(can_start(before, self.day))
+            with self.assertRaises(ValueError):
+                amend_quota_schedule(path, self.data, self.protocol, "quota-sha", {"python": "different"})
+            self.assertEqual(path.read_bytes(), raw)
+            self.record = amend_quota_schedule(path, self.data, self.protocol, "quota-sha", deps)
+            self.assertEqual(self.record["sessions"], before["sessions"])
+            self.assertEqual(self.record["experiment_id"], before["experiment_id"])
+            self.assertEqual(self.record["schedule_amendments"][0], before["schedule_amendments"][0])
+            self.assertEqual(self.record["schedule_amendments"][1]["attempts_at_amendment"], 4)
+            self.assertEqual((path.parent / "trace.before_quota_amendment.json").read_bytes(), raw)
+            self.assertEqual((path.parent / "trace.before_schedule_amendment.json").read_bytes(), original_backup)
+            self.assertEqual(amend_quota_schedule(path, self.data, self.protocol, "quota-sha", deps), self.record)
+            self.assertTrue(can_start(self.record, self.day))
+            self.run_day(path, factory=low)
+            self.assertGreater(daily_usage(self.record,self.day)["attempts"], 4)
+            self.assertEqual(self.record["sessions"][:4], before["sessions"][:4])
+            self.assertFalse(can_start(self.record,self.day))
+
     def test_external_quota_reserve_prevents_start(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "trace.json"
-            self.assertFalse(can_start(self.record, self.day, other_tokens=100001))
-            self.assertFalse(can_start(self.record, self.day, other_requests=57))
-            self.run_day(path, other_tokens=120000, factory=lambda *_: self.fail("API not allowed"))
+            self.assertFalse(can_start(self.record, self.day, other_tokens=150001))
+            self.assertFalse(can_start(self.record, self.day, other_requests=72))
+            self.run_day(path, other_tokens=160000, factory=lambda *_: self.fail("API not allowed"))
             self.assertEqual(daily_usage(self.record, self.day)["attempts"], 0)
 
     def test_transient_retry_next_day_and_first_success_selected(self):
@@ -207,14 +249,14 @@ class FormalTests(unittest.TestCase):
             self.assertEqual(session_state(s), "interrupted")
             self.assertEqual(len(s["attempts"]), 1)
             self.assertEqual(s["attempts"][0]["run_id"], "old")
-            self.assertGreaterEqual(daily_usage(self.record,self.day)["tokens"],60000)
+            self.assertGreaterEqual(daily_usage(self.record,self.day)["tokens"],45000)
 
     def test_review_redacted_stable_and_manifest_guard(self):
         with TemporaryDirectory() as tmp:
             self.run_day(Path(tmp)/"trace.json")
         packet, key = make_review_packet(self.record, self.data)
         self.assertEqual((packet,key), make_review_packet(self.record,self.data))
-        self.assertEqual(len(packet["items"]),9)
+        self.assertEqual(len(packet["items"]),12)
         self.assertEqual(set(key["items"]), {i["item_id"] for i in packet["items"]})
         for item in packet["items"]:
             self.assertEqual(set(item), {"item_id","problem","reference_solution","observed_initial_error",

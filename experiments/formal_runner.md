@@ -21,9 +21,10 @@ dependencies, protocol, dataset SHA-256, order, and all attempt/run IDs.
 
 ## Budget and interruptions
 
-The runner has independent limits of four attempts, estimated 160,000 gross
-tokens and estimated 80 calls per UTC day. Before starting a session it reserves
-60,000 tokens and 24 requests; missing usage contributes a conservative 8,000
+The runner now has an administrative ceiling of 24 attempts, estimated 195,000
+gross tokens and estimated 95 calls per UTC day. The token/request planning
+guards are intended to determine the daily workload, not a four-attempt cap.
+Before starting a session it reserves 45,000 tokens and 24 requests; missing usage contributes a conservative 8,000
 tokens per observed call. Interrupted/uncertain attempts reserve at least a
 whole session; attempts spanning midnight are counted on both UTC dates.
 Where necessary, add `--other-tokens N --other-requests N` to account for usage
@@ -77,3 +78,24 @@ protocol fields, backs up the exact old trace, updates the permitted revision
 and cap, and appends an audit entry; no model calls. The same `--live` command
 then resumes. A fourth attempt is conditional on the still-unchanged budget
 guards; no guarantee of four full sessions per day.
+
+## Second scheduling-only amendment (2026-12-17)
+
+After four attempts (two completed, two model tool-use failures), the operator
+requested fuller use of the Free Plan's displayed 200k tokens/day and 100
+requests/day. Operational changes: 4 → 24 daily attempts, 160k → 195k local
+gross-token budget, 80 → 95 request budget, 60k → 45k session token reserve.
+The 45k reservation is a planning estimate based on observed session usage,
+not a maximum; a session may exceed it. The margins are not guarantees.
+All other experimental settings, retry and selection rules, 65-second pacing,
+24-request session reserve, and 8k missing-call reserve stay fixed.
+
+With the prior amendment already applied, update the existing checkout and
+run `python -m experiments.formal --amend-quota` once. This offline migration
+checks the prior protocol/revision/dependencies and first amendment audit,
+preserves all attempts and backs up the exact prior trace as
+`trace.before_quota_amendment.json` without overwriting the first backup.
+The second audit records the complete changed budget fields and both revisions.
+Continue with the usual `--live` in the same directory. Do not retry terminal
+400 failures or launch more sessions once a planning guard stops the batch.
+Account for any usage outside this experiment, as described above.
