@@ -11,7 +11,7 @@
   "repetitions": 1,
   "order_seed": 42,
   "memory_updates_enabled": true,
-  "daily_attempt_cap": 3,
+  "daily_attempt_cap": 4,
   "daily_token_budget": 160000,
   "daily_request_budget": 80,
   "session_token_reserve": 60000,

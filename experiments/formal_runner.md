@@ -21,7 +21,7 @@ dependencies, protocol, dataset SHA-256, order, and all attempt/run IDs.
 
 ## Budget and interruptions
 
-The runner has independent limits of three attempts, estimated 160,000 gross
+The runner has independent limits of four attempts, estimated 160,000 gross
 tokens and estimated 80 calls per UTC day. Before starting a session it reserves
 60,000 tokens and 24 requests; missing usage contributes a conservative 8,000
 tokens per observed call. Interrupted/uncertain attempts reserve at least a
@@ -61,3 +61,19 @@ collection at the observed coverage. No more live sessions are permitted in
 this directory after review export. Do not share trace or private key with
 reviewer before reply annotation. Blinding is imperfect; report missing data,
 technical failure, and reviewer limitations, not as pedagogical error.
+
+
+## Scheduling-only amendment (2026-12-17)
+
+Following the first collection day, the operator requested better utilization
+of unused free quota. The only configured change is the daily attempt cap
+3 → 4, while the 160k-token and 80-request planning guards, reserves, pacing,
+model, dataset, prompts, schedule order, failure policy, and metrics stay fixed.
+This is a documented post-freeze logistical deviation. Do not start a new
+experiment or rerun terminal sessions. After updating to this amendment commit,
+run `python -m experiments.formal --amend-schedule` once in the existing run
+directory. It verifies the old freeze revision and unchanged dependencies and
+protocol fields, backs up the exact old trace, updates the permitted revision
+and cap, and appends an audit entry; no model calls. The same `--live` command
+then resumes. A fourth attempt is conditional on the still-unchanged budget
+guards; no guarantee of four full sessions per day.

@@ -32,7 +32,7 @@ FIXED = {
     "schema_version": 1, "provider": "groq", "model": "openai/gpt-oss-120b",
     "temperature": 0.3, "max_tokens": 2048, "min_call_interval": 65,
     "turns": 3, "repetitions": 1, "order_seed": 42,
-    "memory_updates_enabled": True, "daily_attempt_cap": 3,
+    "memory_updates_enabled": True, "daily_attempt_cap": 4,
     "daily_token_budget": 160000, "daily_request_budget": 80,
     "session_token_reserve": 60000, "session_request_reserve": 24,
     "missing_call_token_reserve": 8000, "retry_max": 1,
@@ -319,6 +319,44 @@ def make_review_packet(record, data):
         "purpose": "private_formal_mapping", "experiment_id": record["experiment_id"], "items": key}
 
 
+ORIGINAL_FREEZE_REVISION = "94ec3fad0d6a2c91bf7dfc1297d18f5aba08636b"
+
+
+def amend_daily_schedule(path, data, protocol, revision, deps):
+    """One explicit, offline migration. The old raw trace remains byte-for-byte."""
+    raw = path.read_bytes()
+    record = json.loads(raw)
+    if record.get("schedule_amendments"):
+        check_record(record, data, protocol, revision, deps)
+        return record
+    old_protocol = {**protocol, "daily_attempt_cap": 3}
+    if protocol["status"] != "frozen" or protocol["daily_attempt_cap"] != 4 or revision == ORIGINAL_FREEZE_REVISION:
+        raise ValueError("Amendment requires the new scheduling revision")
+    check_record(record, data, old_protocol, ORIGINAL_FREEZE_REVISION, deps)
+    if any(a["status"] == "running" for a in all_attempts(record)):
+        raise ValueError("Cannot amend while an attempt is recorded as running")
+    backup = path.with_name("trace.before_schedule_amendment.json")
+    if backup.exists():
+        if backup.read_bytes() != raw:
+            raise ValueError("Original trace backup does not match; do not overwrite")
+    else:
+        with backup.open("xb") as file:
+            file.write(raw)
+    record["schedule_amendments"] = [{
+        "utc_time": now_utc(), "reason": "Use remaining free quota; scheduling only",
+        "old_git_revision": record["git_revision"], "new_git_revision": revision,
+        "old_daily_attempt_cap": 3, "new_daily_attempt_cap": 4,
+        "original_trace_sha256": sha256(raw).hexdigest(),
+        "original_trace_backup": backup.name,
+        "attempts_at_amendment": len(all_attempts(record)),
+    }]
+    record["protocol"] = deepcopy(protocol)
+    record["git_revision"] = revision
+    check_record(record, data, protocol, revision, deps)
+    save_json(path, record)
+    return record
+
+
 def show_status(record, day):
     print("Session states:", dict(Counter(session_state(s) for s in record["sessions"])), flush=True)
     print("All-attempt usage:", observed_usage(all_attempts(record)), flush=True)
@@ -331,6 +369,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--live", action="store_true")
     mode.add_argument("--status", action="store_true")
+    mode.add_argument("--amend-schedule", action="store_true", help="Offline one-time scheduling amendment; keep all attempts")
     mode.add_argument("--export-review", action="store_true")
     parser.add_argument("--finalize-partial", action="store_true",
                         help="With --export-review, explicitly stop collection and export incomplete coverage")
@@ -345,11 +384,11 @@ def main():
         parser.error("Usage figures cannot be negative")
     protocol, data = load_protocol(), load_test()
     path = args.run_dir / "trace.json"
-    if not (args.live or args.status or args.export_review):
+    if not (args.live or args.status or args.export_review or args.amend_schedule):
         print(f"Formal protocol: {protocol['status']}; {protocol['provider']}/{protocol['model']}")
         for i, s in enumerate(build_schedule(data, protocol["order_seed"]), 1):
             print(f"{i:02d}: {s['session_id']}")
-        print("24 planned sessions, 72 learner turns; at most 3 attempts/UTC day.")
+        print("24 planned sessions, 72 learner turns; at most 4 attempts/UTC day.")
         print("Dry run: no model calls. Live requires a frozen protocol.")
         return 0
     if args.status:
@@ -363,7 +402,7 @@ def main():
     deps = dependency_snapshot()
     if not revision:
         parser.error("A Git checkout is required")
-    if args.live:
+    if args.live or args.amend_schedule:
         dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
                                capture_output=True, text=True, check=True).stdout.strip()
         if dirty:
@@ -376,6 +415,18 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             parser.error("Another process is using this run directory")
+        if args.amend_schedule:
+            if not path.exists():
+                parser.error("No existing formal trace to amend")
+            if (args.run_dir / "review_packet.json").exists() or (args.run_dir / "review_key_private.json").exists():
+                parser.error("Review export already exists; collection closed")
+            try:
+                record = amend_daily_schedule(path, data, protocol, revision, deps)
+            except ValueError as exc:
+                parser.error(str(exc))
+            print("Scheduling amendment recorded; original trace backed up; no API calls.")
+            show_status(record, now_utc()[:10])
+            return 0
         if path.exists():
             record = json.loads(path.read_text(encoding="utf-8"))
             check_record(record, data, protocol, revision, deps)

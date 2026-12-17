@@ -100,3 +100,17 @@ can reduce coverage; report that as a limitation, not a negative result.
 Any change after first formal call is a documented deviation, not an amended
 pre-result protocol; keep raw runs and report deviation separately rather
 than mixing incompatible sessions.
+
+
+## Documented logistical deviation (2026-12-17)
+
+After three attempts on the first day (two complete, one technical failure),
+the operator requested to use remaining free quota. The daily administrative
+attempt ceiling was raised from three to four, preserving the original token
+and request budgets and reserve checks. No change was made to the dataset,
+model parameters, learner turns, schedule order, memory or scoring, retry
+policy, selection rule, or planned sample. The original trace is preserved
+and the amendment is recorded in its successor manifest, including both
+revisions and the original trace hash. Report this scheduling deviation in
+the paper. Run time/date remain potential nuisance factors; collection may
+finish earlier, but the quota checks can stop it before four attempts.
