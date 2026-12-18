@@ -166,3 +166,18 @@ remain in the same experiment manifest, with a byte-for-byte backup and both
 revisions recorded. The dashboard snapshot is an accounting input, not a
 measured research outcome or guaranteed hard quota; report this logistical
 change transparently alongside other post-freeze deviations.
+
+## V2 network-only retry deferral (2026-12-18)
+
+After four completed sessions and one pending retry (connection failure),
+the operator approved a scheduling-only deviation to use remaining daily
+quota. Same-day network-only pending retries may be explicitly deferred
+while later planned sessions run; a new transient error still stops the
+invocation. HTTP rate limits and server errors are not eligible. The
+deferred session is retried in original manifest priority on a later UTC
+day, as a new independent attempt, never joining turns across attempts.
+The same retry maximum, selection rules, dataset, conditions, model, prompts,
+memory logic, metrics, and planning limits apply. Keep all prior attempts
+and the immutable backup, record each deferral and both revisions, and
+report any realized-order deviation and day/provider variability as
+limitations. This does not constitute a change in experimental treatment.

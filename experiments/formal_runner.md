@@ -199,3 +199,30 @@ session, then the usual guard applies. This is not a guaranteed provider
 quota or cost cap. No concurrent usage; never upgrade from Free to use this
 runner. On a new UTC day with no outside use, use the normal
 `--live --other-tokens 0 --other-requests 0` command.
+
+## V2 network-only retry deferral (2026-12-18)
+
+After four completed sessions and a fifth session with a transient connection
+failure, an operator-approved scheduling-only amendment permits continuing
+later unstarted sessions in the same UTC day, without attempting the failed
+session again that day. Stop any running process before updating. Run
+`python -m experiments.formal_v2 --amend-connection-deferral` once; it checks
+the prior revision and unchanged protocol/dependencies, saves
+`trace.before_connection_deferral_amendment.json` byte-for-byte, and records
+the revision transition. No API calls are made.
+
+If the connection has recovered, Free Plan remains active, and no other
+usage has occurred on the current UTC day, continue with:
+
+`python -m experiments.formal_v2 --live --other-tokens 0 --other-requests 0 --defer-connection-retries`
+
+Provide actual conservative outside usage if applicable. This option skips
+only a same-day pending retry whose failed turn has explicit connection or
+timeout errors with no HTTP status in every failed model call. HTTP 429,
+5xx and other errors are not deferred. New transient failures still stop
+the invocation. The original failed attempt stays pending; the next UTC day
+the normal command retries it first, from a fresh session. The option does
+not increase quota or retry limits. Audit entries identify the deferred
+session/attempt and UTC time. Planned manifest order and selection policy
+remain unchanged; realized chronological order may differ. Keep all backups
+and attempts, including failures.

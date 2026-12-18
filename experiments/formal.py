@@ -248,6 +248,21 @@ def retryable(trace):
                for c in errors)
 
 
+def connection_only_retry(attempt):
+    """Defer only a recorded network failure, never an HTTP/provider rejection."""
+    if not attempt["turns"]:
+        return False
+    trace = attempt["turns"][-1]
+    if not retryable(trace):
+        return False
+    errors = [c for c in (trace.get("model_trace") or {}).get("model_calls", [])
+              if c.get("status") == "error"]
+    return bool(errors) and all(
+        c.get("status_code") is None and c.get("error_type") in {
+            "APIConnectionError", "APITimeoutError", "ConnectionError", "TimeoutError"}
+        for c in errors)
+
+
 def _factory(config, condition, protocol, progress):
     return ResearchTutorSession.from_model(
         scenario=config, condition=condition, model_name=protocol["model"],
@@ -267,11 +282,13 @@ def _status(trace):
 
 
 def run_batch(record, data, path, progress, *, other_tokens=0, other_requests=0,
-              factory=_factory, pause=sleep, clock=now_utc):
+              factory=_factory, pause=sleep, clock=now_utc, defer_connection_retries=False):
     """Run ordered sessions until conservative local budget or a transient error."""
     if record["protocol"]["status"] != "frozen":
         raise ValueError("Draft protocol forbids formal runs")
     p = record["protocol"]
+    if defer_connection_retries and p["schema_version"] != 2:
+        raise ValueError("Connection deferral is V2-only")
     scenarios = {s["scenario_id"]: s for s in data["scenarios"]}
     # A stale running record means process terminated; preserve the prefix.
     for a in all_attempts(record):
@@ -285,6 +302,19 @@ def run_batch(record, data, path, progress, *, other_tokens=0, other_requests=0,
         if state not in {"not_started", "retry_pending"}:
             continue
         if state == "retry_pending" and planned["attempts"][-1]["ended_at"][:10] >= clock()[:10]:
+            previous = planned["attempts"][-1]
+            timestamp = clock()
+            if (defer_connection_retries and previous["ended_at"][:10] == timestamp[:10]
+                    and connection_only_retry(previous)):
+                audit = record.setdefault("connection_retry_deferrals", [])
+                if not any(e["attempt_id"] == previous["attempt_id"] for e in audit):
+                    audit.append({"utc_time": timestamp, "utc_day": timestamp[:10],
+                                  "session_id": planned["session_id"],
+                                  "attempt_id": previous["attempt_id"],
+                                  "reason": "connection_only_retry_deferred_to_later_utc_day"})
+                    save_json(path, record)
+                progress(f"DEFER {planned['session_id']}: connection retry remains pending until a later UTC day")
+                continue
             progress("Transient failure recorded. Resume on a later UTC day after checking provider quota.")
             break
         if not can_start(record, clock()[:10], other_tokens, other_requests):
@@ -505,6 +535,44 @@ def amend_provider_quota(path, data, protocol, revision, deps):
     return record
 
 
+V2_PROVIDER_QUOTA_REVISION = "af390f77396716fb961f3946e81d111e63c3f5fa"
+
+
+def amend_connection_deferral(path, data, protocol, revision, deps):
+    """Offline V2 scheduling amendment, preserving the existing attempt history."""
+    raw = path.read_bytes()
+    record = json.loads(raw)
+    if (protocol["status"] != "frozen" or protocol["schema_version"] != 2
+            or revision == V2_PROVIDER_QUOTA_REVISION):
+        raise ValueError("Connection deferral amendment requires the new V2 revision")
+    if record.get("connection_deferral_amendment"):
+        check_record(record, data, protocol, revision, deps)
+        return record
+    check_record(record, data, protocol, V2_PROVIDER_QUOTA_REVISION, deps)
+    if any(a["status"] == "running" for a in all_attempts(record)):
+        raise ValueError("Cannot amend while an attempt is recorded as running")
+    backup = path.with_name("trace.before_connection_deferral_amendment.json")
+    if backup.exists():
+        if backup.read_bytes() != raw:
+            raise ValueError("Original trace backup does not match; do not overwrite")
+    else:
+        with backup.open("xb") as file:
+            file.write(raw)
+    record["connection_deferral_amendment"] = {
+        "utc_time": now_utc(),
+        "reason": "Permit explicit deferral of same-day network-only pending retries; scheduling only",
+        "old_git_revision": record["git_revision"], "new_git_revision": revision,
+        "original_trace_sha256": sha256(raw).hexdigest(),
+        "original_trace_backup": backup.name,
+        "attempts_at_amendment": len(all_attempts(record)),
+        "protocol_unchanged": True,
+    }
+    record["git_revision"] = revision
+    check_record(record, data, protocol, revision, deps)
+    save_json(path, record)
+    return record
+
+
 def show_status(record, day):
     print("Session states:", dict(Counter(session_state(s) for s in record["sessions"])), flush=True)
     print("All-attempt usage:", observed_usage(all_attempts(record)), flush=True)
@@ -523,7 +591,11 @@ def main(*, protocol_version=1):
     mode.add_argument("--amend-schedule", action="store_true", help="Offline one-time scheduling amendment; keep all attempts")
     mode.add_argument("--amend-quota", action="store_true", help="Offline second scheduling amendment; keep all attempts")
     mode.add_argument("--amend-provider-quota", action="store_true", help="Offline V2 accounting-only revision amendment")
+    mode.add_argument("--amend-connection-deferral", action="store_true",
+                      help="Offline V2 network-retry scheduling amendment")
     mode.add_argument("--export-review", action="store_true")
+    parser.add_argument("--defer-connection-retries", action="store_true",
+                        help="V2 live only: skip same-day pending network retries, keep them for later UTC days")
     parser.add_argument("--finalize-partial", action="store_true",
                         help="With --export-review, explicitly stop collection and export incomplete coverage")
     parser.add_argument("--other-tokens", type=int, default=None if v2 else 0,
@@ -537,6 +609,10 @@ def main(*, protocol_version=1):
         parser.error("--finalize-partial requires --export-review")
     if any(n is not None and n < 0 for n in (args.other_tokens, args.other_requests, args.provider_tokens)):
         parser.error("Usage figures cannot be negative")
+    if args.amend_connection_deferral and not v2:
+        parser.error("Connection deferral amendment is V2-only")
+    if args.defer_connection_retries and not (v2 and args.live):
+        parser.error("--defer-connection-retries requires V2 --live")
     if args.amend_provider_quota and not v2:
         parser.error("Provider quota amendment is V2-only")
     if args.provider_tokens is not None or args.provider_utc_day is not None:
@@ -558,7 +634,7 @@ def main(*, protocol_version=1):
     protocol = load_protocol(V2_PROTOCOL_PATH, protocol_version=2) if v2 else load_protocol()
     data = load_test()
     path = args.run_dir / "trace.json"
-    if not (args.live or args.status or args.export_review or args.amend_schedule or args.amend_quota or args.amend_provider_quota):
+    if not (args.live or args.status or args.export_review or args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral):
         print(f"Formal protocol V{protocol_version}: {protocol['status']}; {protocol['provider']}/{protocol['model']}")
         if v2:
             print("Diagnostic mode:", protocol["diagnostic_mode"])
@@ -580,7 +656,7 @@ def main(*, protocol_version=1):
     deps = dependency_snapshot()
     if not revision:
         parser.error("A Git checkout is required")
-    if args.live or args.amend_schedule or args.amend_quota or args.amend_provider_quota:
+    if args.live or args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral:
         dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
                                capture_output=True, text=True, check=True).stdout.strip()
         if dirty:
@@ -593,13 +669,14 @@ def main(*, protocol_version=1):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             parser.error("Another process is using this run directory")
-        if args.amend_schedule or args.amend_quota or args.amend_provider_quota:
+        if args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral:
             if not path.exists():
                 parser.error("No existing formal trace to amend")
             if (args.run_dir / "review_packet.json").exists() or (args.run_dir / "review_key_private.json").exists():
                 parser.error("Review export already exists; collection closed")
             try:
-                migration = (amend_provider_quota if args.amend_provider_quota else
+                migration = (amend_connection_deferral if args.amend_connection_deferral else
+                             amend_provider_quota if args.amend_provider_quota else
                              amend_quota_schedule if args.amend_quota else amend_daily_schedule)
                 record = migration(path, data, protocol, revision, deps)
             except ValueError as exc:
@@ -644,7 +721,8 @@ def main(*, protocol_version=1):
                 print("Starting planning total:", snapshot["v2_planning_tokens_before"] + other_tokens, flush=True)
             with LiveProgress() as progress:
                 run_batch(record, data, path, progress, other_tokens=other_tokens,
-                          other_requests=args.other_requests)
+                          other_requests=args.other_requests,
+                          defer_connection_retries=args.defer_connection_retries)
         show_status(record, now_utc()[:10])
     return 0
 
