@@ -136,14 +136,15 @@ class ResearchTutorSession:
     @classmethod
     def from_model(cls, *, scenario, condition, model_name=None, progress=None,
                    max_tokens=1024, provider="openrouter", min_call_interval=0,
-                   enable_memory_updates=False, diagnostic_mode=LEGACY_MODE):
+                   enable_memory_updates=False, diagnostic_mode=LEGACY_MODE, request_timeout=None):
         # Lazy imports keep unit tests independent of LLM packages/API keys.
         from deepagents import create_deep_agent
         from tutor import _get_model, ORCHESTRATOR_PROMPT
         from subagents import ALL_SUBAGENTS
 
         pacer = ModelCallPacer(min_call_interval)
-        model = _get_model(model_name, max_tokens=max_tokens, provider=provider)
+        model = _get_model(model_name, max_tokens=max_tokens, provider=provider,
+                           **({"request_timeout": request_timeout} if request_timeout is not None else {}))
         agent = create_deep_agent(
             model=model,
             system_prompt=ORCHESTRATOR_PROMPT + RESEARCH_PROMPT_SUFFIX,

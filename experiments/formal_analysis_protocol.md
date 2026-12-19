@@ -181,3 +181,21 @@ memory logic, metrics, and planning limits apply. Keep all prior attempts
 and the immutable backup, record each deferral and both revisions, and
 report any realized-order deviation and day/provider variability as
 limitations. This does not constitute a change in experimental treatment.
+
+## V2 request timeout and interruption recovery (2026-12-19)
+
+After 10 completed sessions, an orchestrator request in TEST-P01:wrong_cross
+remained outstanding for 2386.59 seconds before operator interruption.
+The operator authorized a 120-second Groq request timeout for subsequent
+V2 calls and one fresh retry of that incident, including an explicit
+same-day option with a refreshed quota snapshot. The first attempt remains
+interrupted, its raw trace is preserved, and it counts in all-attempt
+reporting. Its recovered planning reserve is one missing call (8000 tokens,
+one request), not a full-session reservation, because the recorded first
+turn contains exactly one failed root call and no tool events. No other
+interruption is reclassified. Keep the immutable backup, amendment and
+provider snapshot; report timeout/retry/order differences as logistical
+post-freeze deviations. Dataset, model, prompts, sampling, final token cap,
+pacing, memory rules, metrics, and first-completed-attempt selection remain
+unchanged. This is not an independent replication or evidence of improved
+pedagogical quality.

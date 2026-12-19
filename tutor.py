@@ -49,7 +49,7 @@ STRATEGY_NAMES = {
 
 
 def _get_model(model_name: str | None = None, *, max_tokens: int = 1024,
-               provider: str = "openrouter"):
+               provider: str = "openrouter", request_timeout: float | None = None):
     if type(max_tokens) is not int or max_tokens <= 0:
         raise ValueError("max_tokens must be a positive integer")
     if provider == "groq":
@@ -66,6 +66,7 @@ def _get_model(model_name: str | None = None, *, max_tokens: int = 1024,
             temperature=0.3,
             max_tokens=max_tokens,
             max_retries=0,
+            **({"timeout": request_timeout} if request_timeout is not None else {}),
         )
     if provider != "openrouter":
         raise ValueError("Unsupported model provider")

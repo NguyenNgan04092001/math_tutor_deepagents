@@ -226,3 +226,35 @@ not increase quota or retry limits. Audit entries identify the deferred
 session/attempt and UTC time. Planned manifest order and selection policy
 remain unchanged; realized chronological order may differ. Keep all backups
 and attempts, including failures.
+
+## V2 request timeout and recorded hang recovery (2026-12-19)
+
+After 10 completed sessions, the first orchestrator call in
+TEST-P01:wrong_cross was interrupted by the operator after 2386.59 seconds.
+V2 now explicitly passes a 120-second request timeout to ChatGroq; SDK
+automatic retries remain disabled. This is a network timeout, not a hard
+wall-clock guarantee for an entire agent graph or session. Existing API
+connection/timeout failure handling remains unchanged.
+
+Run `python -m experiments.formal_v2 --amend-hang-timeout` once after updating.
+The amendment accepts only this incident on 2026-12-19 with one recorded
+first-turn failed root call, no response, no tool events, KeyboardInterrupt
+and duration >=120 seconds. It saves the original trace byte-for-byte, keeps
+the attempt status interrupted and all turn evidence, and adds a recovery
+marker allowing exactly one independent full-session retry. The recorded
+missing call still reserves 8000 tokens and one request, rather than a full
+session reservation; all other interruptions retain the full reserve. Both
+planning totals and the revision transition are audited.
+
+For a same-day retry, first refresh the dashboard and round up its total
+(e.g. 130000 for approximately 128k displayed), confirm Free Plan, include
+outside requests, and use:
+
+`python -m experiments.formal_v2 --live --provider-tokens 130000 --provider-utc-day 2026-12-19 --other-requests 0`
+
+Use an updated, higher dashboard figure if necessary. The local estimate
+after this specific amendment is 136203 tokens, subject to the 195k/95
+planning limits and 45k/24 per-session reserve. The snapshot cannot reduce
+the remaining local reserve. Only the audited incident may retry on the
+same day; other transient failures retain the previous later-day rule.
+If the day changes, use the normal next-day command with outside usage.

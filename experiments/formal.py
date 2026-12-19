@@ -42,6 +42,9 @@ FIXED = {
 }
 
 V2_FIXED = {**FIXED, "schema_version": 2, "diagnostic_mode": JSON_MODE}
+V2_REQUEST_TIMEOUT = 120.0
+HANG_SESSION_ID = "TEST-P01:wrong_cross"
+HANG_DAY = "2026-12-19"
 
 
 def now_utc():
@@ -116,9 +119,15 @@ def check_record(record, data, protocol, revision, deps):
         attempts = session["attempts"]
         if len(attempts) > 1 + protocol["retry_max"]:
             raise ValueError("Too many attempts for session")
-        if len(attempts) == 2 and attempts[0]["status"] != "retry_pending":
+        if len(attempts) == 2 and not (attempts[0]["status"] == "retry_pending" or approved_hang(attempts[0])):
             raise ValueError("Retry without recorded eligible failure")
         for a in attempts:
+            if "hang_recovery" in a:
+                amendment = record.get("hang_timeout_amendment", {})
+                if (protocol["schema_version"] != 2 or session["session_id"] != HANG_SESSION_ID
+                        or a is not attempts[0] or not approved_hang(a)
+                        or amendment.get("recovery_attempt_id") != a["attempt_id"]):
+                    raise ValueError("Invalid audited hang recovery")
             if a["run_id"] is not None:
                 if a["run_id"] in seen_runs or any(t["run_id"] != a["run_id"] for t in a["turns"]):
                     raise ValueError("Repeated run ID or mixed-run trace")
@@ -138,11 +147,43 @@ def selected_attempt(session):
                 session["attempts"][0] if session["attempts"] else None)
 
 
+def verified_first_call_hang(attempt):
+    """Narrow incident predicate: first turn, single failed root call, long Ctrl-C."""
+    turns = attempt.get("turns", [])
+    if (attempt.get("status") != "interrupted" or len(turns) != 1
+            or (attempt.get("error") or {}).get("code") != "interrupted"
+            or (attempt.get("ended_at") or "")[:10] != HANG_DAY
+            or (attempt.get("started_at") or "")[:10] != HANG_DAY):
+        return False
+    turn = turns[0]
+    calls = (turn.get("model_trace") or {}).get("model_calls", [])
+    if (turn.get("turn") != 1 or turn.get("turn_status") != "failed"
+            or (turn.get("error") or {}).get("code") != "interrupted"
+            or (turn.get("error") or {}).get("type") != "KeyboardInterrupt"
+            or turn.get("reply") is not None or len(calls) != 1
+            or turn.get("memory_update", {}).get("status") != "skipped_tutor_failed"
+            or turn.get("tool_events") or turn.get("task_events")):
+        return False
+    call = calls[0]
+    elapsed = call.get("duration_seconds")
+    return (call.get("agent_role") == "orchestrator"
+            and call.get("status") == "error"
+            and call.get("error_type") == "KeyboardInterrupt"
+            and call.get("status_code") is None
+            and not call.get("generations")
+            and isinstance(elapsed, (int, float)) and elapsed >= V2_REQUEST_TIMEOUT)
+
+
+def approved_hang(attempt):
+    return (attempt.get("hang_recovery") == "operator_confirmed_first_call_hang"
+            and verified_first_call_hang(attempt))
+
+
 def session_state(session):
     if not session["attempts"]:
         return "not_started"
     last = session["attempts"][-1]
-    return "retry_pending" if last["status"] == "retry_pending" else last["status"]
+    return "retry_pending" if last["status"] == "retry_pending" or approved_hang(last) else last["status"]
 
 
 def all_attempts(record):
@@ -156,7 +197,8 @@ def attempt_usage(attempt, protocol):
     requests = u["observed_model_calls"]
     # A crash or interrupt may leave an unrecorded in-flight turn. Reserve at
     # least a full session for local planning, not as measured provider usage.
-    if attempt["status"] in {"running", "interrupted", "runner_failed", "budget_interrupted"}:
+    if (attempt["status"] in {"running", "interrupted", "runner_failed", "budget_interrupted"}
+            and not approved_hang(attempt)):
         token_estimate = max(token_estimate, protocol["session_token_reserve"])
         requests = max(requests, protocol["session_request_reserve"])
     return token_estimate, requests
@@ -269,7 +311,8 @@ def _factory(config, condition, protocol, progress):
         provider=protocol["provider"], max_tokens=protocol["max_tokens"],
         min_call_interval=protocol["min_call_interval"], progress=progress,
         enable_memory_updates=True,
-        diagnostic_mode=protocol.get("diagnostic_mode", LEGACY_MODE))
+        diagnostic_mode=protocol.get("diagnostic_mode", LEGACY_MODE),
+        **({"request_timeout": V2_REQUEST_TIMEOUT} if protocol["schema_version"] == 2 else {}))
 
 
 def _status(trace):
@@ -282,7 +325,7 @@ def _status(trace):
 
 
 def run_batch(record, data, path, progress, *, other_tokens=0, other_requests=0,
-              factory=_factory, pause=sleep, clock=now_utc, defer_connection_retries=False):
+              factory=_factory, pause=sleep, clock=now_utc, defer_connection_retries=False, confirm_hang_snapshot=False):
     """Run ordered sessions until conservative local budget or a transient error."""
     if record["protocol"]["status"] != "frozen":
         raise ValueError("Draft protocol forbids formal runs")
@@ -301,7 +344,20 @@ def run_batch(record, data, path, progress, *, other_tokens=0, other_requests=0,
         state = session_state(planned)
         if state not in {"not_started", "retry_pending"}:
             continue
-        if state == "retry_pending" and planned["attempts"][-1]["ended_at"][:10] >= clock()[:10]:
+        same_day_hang = (state == "retry_pending" and approved_hang(planned["attempts"][-1])
+                         and planned["attempts"][-1]["ended_at"][:10] == clock()[:10])
+        if same_day_hang:
+            # Require reconciled dashboard baseline for this exact attempt count.
+            snapshots = record.get("provider_quota_snapshots", [])
+            current = daily_usage(record, clock()[:10])
+            if not confirm_hang_snapshot or not any(s["utc_day"] == clock()[:10]
+                       and s["attempts_at_snapshot"] == len(all_attempts(record))
+                       and s["v2_planning_tokens_before"] == current["tokens"]
+                       and s["effective_other_tokens"] == other_tokens
+                       and s["other_requests"] == other_requests for s in snapshots):
+                progress("Audited hang retry requires a refreshed provider quota snapshot today.")
+                break
+        if state == "retry_pending" and not same_day_hang and planned["attempts"][-1]["ended_at"][:10] >= clock()[:10]:
             previous = planned["attempts"][-1]
             timestamp = clock()
             if (defer_connection_retries and previous["ended_at"][:10] == timestamp[:10]
@@ -573,6 +629,53 @@ def amend_connection_deferral(path, data, protocol, revision, deps):
     return record
 
 
+V2_CONNECTION_DEFERRAL_REVISION = "7b5d52ac8a7d6a5a747c9b57087b3e4d1fb340dd"
+
+
+def amend_hang_timeout(path, data, protocol, revision, deps):
+    """Preserve the interrupted attempt; allow one incident-specific fresh retry."""
+    raw = path.read_bytes()
+    record = json.loads(raw)
+    if (protocol["status"] != "frozen" or protocol["schema_version"] != 2
+            or revision == V2_CONNECTION_DEFERRAL_REVISION):
+        raise ValueError("Hang timeout amendment requires the new V2 revision")
+    if record.get("hang_timeout_amendment"):
+        check_record(record, data, protocol, revision, deps)
+        return record
+    check_record(record, data, protocol, V2_CONNECTION_DEFERRAL_REVISION, deps)
+    if any(a["status"] == "running" for a in all_attempts(record)):
+        raise ValueError("Cannot amend while an attempt is recorded as running")
+    target = next(s for s in record["sessions"] if s["session_id"] == HANG_SESSION_ID)
+    if len(target["attempts"]) != 1 or not verified_first_call_hang(target["attempts"][0]):
+        raise ValueError("Expected recorded 19 December first-call hang; no change made")
+    attempt = target["attempts"][0]
+    before = daily_usage(record, HANG_DAY)
+    backup = path.with_name("trace.before_hang_timeout_amendment.json")
+    if backup.exists():
+        if backup.read_bytes() != raw:
+            raise ValueError("Original trace backup does not match; do not overwrite")
+    else:
+        with backup.open("xb") as file:
+            file.write(raw)
+    attempt["hang_recovery"] = "operator_confirmed_first_call_hang"
+    after = daily_usage(record, HANG_DAY)
+    record["hang_timeout_amendment"] = {
+        "utc_time": now_utc(), "reason": "Operator interrupted a prolonged first model call; allow one fresh retry",
+        "old_git_revision": record["git_revision"], "new_git_revision": revision,
+        "original_trace_sha256": sha256(raw).hexdigest(),
+        "original_trace_backup": backup.name,
+        "attempts_at_amendment": len(all_attempts(record)),
+        "recovery_attempt_id": attempt["attempt_id"], "session_id": HANG_SESSION_ID,
+        "request_timeout_seconds": V2_REQUEST_TIMEOUT,
+        "planning_usage_before": before, "planning_usage_after": after,
+        "protocol_unchanged": True,
+    }
+    record["git_revision"] = revision
+    check_record(record, data, protocol, revision, deps)
+    save_json(path, record)
+    return record
+
+
 def show_status(record, day):
     print("Session states:", dict(Counter(session_state(s) for s in record["sessions"])), flush=True)
     print("All-attempt usage:", observed_usage(all_attempts(record)), flush=True)
@@ -593,6 +696,7 @@ def main(*, protocol_version=1):
     mode.add_argument("--amend-provider-quota", action="store_true", help="Offline V2 accounting-only revision amendment")
     mode.add_argument("--amend-connection-deferral", action="store_true",
                       help="Offline V2 network-retry scheduling amendment")
+    mode.add_argument("--amend-hang-timeout", action="store_true", help="Offline V2 incident recovery and timeout amendment")
     mode.add_argument("--export-review", action="store_true")
     parser.add_argument("--defer-connection-retries", action="store_true",
                         help="V2 live only: skip same-day pending network retries, keep them for later UTC days")
@@ -609,6 +713,8 @@ def main(*, protocol_version=1):
         parser.error("--finalize-partial requires --export-review")
     if any(n is not None and n < 0 for n in (args.other_tokens, args.other_requests, args.provider_tokens)):
         parser.error("Usage figures cannot be negative")
+    if args.amend_hang_timeout and not v2:
+        parser.error("Hang timeout amendment is V2-only")
     if args.amend_connection_deferral and not v2:
         parser.error("Connection deferral amendment is V2-only")
     if args.defer_connection_retries and not (v2 and args.live):
@@ -634,7 +740,7 @@ def main(*, protocol_version=1):
     protocol = load_protocol(V2_PROTOCOL_PATH, protocol_version=2) if v2 else load_protocol()
     data = load_test()
     path = args.run_dir / "trace.json"
-    if not (args.live or args.status or args.export_review or args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral):
+    if not (args.live or args.status or args.export_review or args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout):
         print(f"Formal protocol V{protocol_version}: {protocol['status']}; {protocol['provider']}/{protocol['model']}")
         if v2:
             print("Diagnostic mode:", protocol["diagnostic_mode"])
@@ -656,7 +762,7 @@ def main(*, protocol_version=1):
     deps = dependency_snapshot()
     if not revision:
         parser.error("A Git checkout is required")
-    if args.live or args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral:
+    if args.live or args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout:
         dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
                                capture_output=True, text=True, check=True).stdout.strip()
         if dirty:
@@ -669,13 +775,14 @@ def main(*, protocol_version=1):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             parser.error("Another process is using this run directory")
-        if args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral:
+        if args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout:
             if not path.exists():
                 parser.error("No existing formal trace to amend")
             if (args.run_dir / "review_packet.json").exists() or (args.run_dir / "review_key_private.json").exists():
                 parser.error("Review export already exists; collection closed")
             try:
-                migration = (amend_connection_deferral if args.amend_connection_deferral else
+                migration = (amend_hang_timeout if args.amend_hang_timeout else
+                             amend_connection_deferral if args.amend_connection_deferral else
                              amend_provider_quota if args.amend_provider_quota else
                              amend_quota_schedule if args.amend_quota else amend_daily_schedule)
                 record = migration(path, data, protocol, revision, deps)
@@ -722,7 +829,8 @@ def main(*, protocol_version=1):
             with LiveProgress() as progress:
                 run_batch(record, data, path, progress, other_tokens=other_tokens,
                           other_requests=args.other_requests,
-                          defer_connection_retries=args.defer_connection_retries)
+                          defer_connection_retries=args.defer_connection_retries,
+                          confirm_hang_snapshot=args.provider_tokens is not None)
         show_status(record, now_utc()[:10])
     return 0
 
