@@ -120,8 +120,18 @@ def check_record(record, data, protocol, revision, deps):
         raise ValueError("Stored manifest order or session identity changed")
     scenarios = {s["scenario_id"]: s for s in data["scenarios"]}
     seen_runs = set()
+    permission_audit = record.get("permission_recovery_amendment")
+    if permission_audit:
+        if (protocol["schema_version"] != 2
+                or permission_audit.get("new_git_revision") != revision
+                or set(permission_audit.get("recovery_attempts", {})) != PERMISSION_SESSIONS
+                or permission_audit.get("protocol_unchanged") is not True):
+            raise ValueError("Invalid permission incident audit")
     for session in record["sessions"]:
         attempts = session["attempts"]
+        if permission_audit and session["session_id"] in PERMISSION_SESSIONS:
+            if (not attempts or not approved_permission(attempts[0], session["session_id"], record)):
+                raise ValueError("Missing or invalid permission recovery marker")
         if len(attempts) > 1 + protocol["retry_max"]:
             raise ValueError("Too many attempts for session")
         if len(attempts) == 2 and not (attempts[0]["status"] == "retry_pending" or approved_hang(attempts[0])
@@ -483,6 +493,11 @@ def run_batch(record, data, path, progress, *, other_tokens=0, other_requests=0,
         if attempt["status"] in {"retry_pending", "interrupted", "runner_failed", "budget_interrupted"}:
             break
         # Even a second transient attempt must stop the batch (no third retry).
+        if attempt["turns"] and any(
+                c.get("status_code") == 403 and c.get("error_type") == "PermissionDeniedError"
+                for c in (attempt["turns"][-1].get("model_trace") or {}).get("model_calls", [])):
+            progress("HTTP 403 permission incident; stop batch to prevent cascading failures.")
+            break
         if attempt["turns"] and attempt["status"] != "completed" and retryable(attempt["turns"][-1]):
             break
     return record
