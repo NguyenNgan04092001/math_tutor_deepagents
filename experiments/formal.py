@@ -45,6 +45,11 @@ V2_FIXED = {**FIXED, "schema_version": 2, "diagnostic_mode": JSON_MODE}
 V2_REQUEST_TIMEOUT = 120.0
 HANG_SESSION_ID = "TEST-P01:wrong_cross"
 HANG_DAY = "2026-12-19"
+PERMISSION_DAY = "2026-12-21"
+PERMISSION_SESSIONS = frozenset({
+    "TEST-C01:correct", "TEST-R02:wrong_same", "TEST-R02:no_diagnosis",
+    "TEST-R02:correct", "TEST-R02:wrong_cross",
+})
 
 
 def now_utc():
@@ -119,7 +124,8 @@ def check_record(record, data, protocol, revision, deps):
         attempts = session["attempts"]
         if len(attempts) > 1 + protocol["retry_max"]:
             raise ValueError("Too many attempts for session")
-        if len(attempts) == 2 and not (attempts[0]["status"] == "retry_pending" or approved_hang(attempts[0])):
+        if len(attempts) == 2 and not (attempts[0]["status"] == "retry_pending" or approved_hang(attempts[0])
+                                       or approved_permission(attempts[0], session["session_id"], record)):
             raise ValueError("Retry without recorded eligible failure")
         for a in attempts:
             if "hang_recovery" in a:
@@ -128,6 +134,10 @@ def check_record(record, data, protocol, revision, deps):
                         or a is not attempts[0] or not approved_hang(a)
                         or amendment.get("recovery_attempt_id") != a["attempt_id"]):
                     raise ValueError("Invalid audited hang recovery")
+            if "permission_recovery" in a:
+                if (protocol["schema_version"] != 2 or a is not attempts[0]
+                        or not approved_permission(a, session["session_id"], record)):
+                    raise ValueError("Invalid audited permission recovery")
             if a["run_id"] is not None:
                 if a["run_id"] in seen_runs or any(t["run_id"] != a["run_id"] for t in a["turns"]):
                     raise ValueError("Repeated run ID or mixed-run trace")
@@ -179,11 +189,48 @@ def approved_hang(attempt):
             and verified_first_call_hang(attempt))
 
 
+def verified_permission_failure(attempt):
+    """Only a no-reply first-call 403 on the recorded incident day."""
+    turns = attempt.get("turns", [])
+    if (attempt.get("status") != "tutor_failed" or len(turns) != 1
+            or (attempt.get("started_at") or "")[:10] != PERMISSION_DAY
+            or (attempt.get("ended_at") or "")[:10] != PERMISSION_DAY
+            or (attempt.get("error") or {}).get("code") != "agent_invoke_failed"
+            or (attempt.get("error") or {}).get("type") != "PermissionDeniedError"):
+        return False
+    turn = turns[0]
+    calls = (turn.get("model_trace") or {}).get("model_calls", [])
+    return (turn.get("turn") == 1 and turn.get("turn_status") == "failed"
+            and turn.get("reply") is None
+            and (turn.get("error") or {}).get("code") == "agent_invoke_failed"
+            and (turn.get("error") or {}).get("type") == "PermissionDeniedError"
+            and turn.get("memory_update", {}).get("status") == "skipped_tutor_failed"
+            and not turn.get("tool_events") and not turn.get("task_events")
+            and len(calls) == 1 and calls[0].get("agent_role") == "orchestrator"
+            and calls[0].get("status") == "error"
+            and calls[0].get("error_type") == "PermissionDeniedError"
+            and calls[0].get("status_code") == 403
+            and not calls[0].get("generations"))
+
+
+def approved_permission(attempt, session_id, record):
+    audit = record.get("permission_recovery_amendment", {})
+    ids = audit.get("recovery_attempts", {})
+    return (attempt.get("permission_recovery") == "audited_first_call_permission_denied"
+            and session_id in PERMISSION_SESSIONS
+            and ids.get(session_id) == attempt.get("attempt_id")
+            and verified_permission_failure(attempt))
+
+
 def session_state(session):
     if not session["attempts"]:
         return "not_started"
     last = session["attempts"][-1]
-    return "retry_pending" if last["status"] == "retry_pending" or approved_hang(last) else last["status"]
+    return ("retry_pending" if last["status"] == "retry_pending" or approved_hang(last)
+            or (last.get("permission_recovery") == "audited_first_call_permission_denied"
+                and verified_permission_failure(last)
+                and session["session_id"] in PERMISSION_SESSIONS)
+            else last["status"])
 
 
 def all_attempts(record):
@@ -344,6 +391,12 @@ def run_batch(record, data, path, progress, *, other_tokens=0, other_requests=0,
         state = session_state(planned)
         if state not in {"not_started", "retry_pending"}:
             continue
+        if (state == "retry_pending" and planned["attempts"]
+                and planned["attempts"][-1].get("permission_recovery")
+                    == "audited_first_call_permission_denied"
+                and not approved_permission(planned["attempts"][-1],
+                                            planned["session_id"], record)):
+            raise ValueError("Unapproved permission retry")
         same_day_hang = (state == "retry_pending" and approved_hang(planned["attempts"][-1])
                          and planned["attempts"][-1]["ended_at"][:10] == clock()[:10])
         if same_day_hang:
@@ -676,6 +729,62 @@ def amend_hang_timeout(path, data, protocol, revision, deps):
     return record
 
 
+def amend_permission_recovery(path, data, protocol, revision, deps):
+    """Offline one-time V2 recovery of five no-reply 403 incident attempts."""
+    raw = path.read_bytes()
+    record = json.loads(raw)
+    if protocol["status"] != "frozen" or protocol["schema_version"] != 2:
+        raise ValueError("Permission recovery is V2-only")
+    if record.get("permission_recovery_amendment"):
+        check_record(record, data, protocol, revision, deps)
+        return record
+    old_revision = record["git_revision"]
+    if old_revision == revision:
+        raise ValueError("Permission recovery requires an explicit new Git revision")
+    check_record(record, data, protocol, old_revision, deps)
+    if any(a["status"] == "running" for a in all_attempts(record)):
+        raise ValueError("Cannot amend while an attempt is recorded as running")
+    actual = {s["session_id"] for s in record["sessions"]
+              if s["attempts"] and s["attempts"][-1]["status"] == "tutor_failed"}
+    if actual != PERMISSION_SESSIONS:
+        raise ValueError("Unexpected permission incident session set")
+    targets = [s for s in record["sessions"] if s["session_id"] in PERMISSION_SESSIONS]
+    if any(len(s["attempts"]) != 1 or not verified_permission_failure(s["attempts"][0])
+           for s in targets):
+        raise ValueError("Permission recovery requires five verified first-call HTTP 403 failures")
+    before = daily_usage(record, PERMISSION_DAY)
+    backup = path.with_name("trace.before_permission_recovery_amendment.json")
+    if backup.exists():
+        if backup.read_bytes() != raw:
+            raise ValueError("Original permission trace backup differs; refusing overwrite")
+    else:
+        with backup.open("xb") as file:
+            file.write(raw)
+    mapping = {}
+    for s in targets:
+        attempt = s["attempts"][0]
+        attempt["permission_recovery"] = "audited_first_call_permission_denied"
+        mapping[s["session_id"]] = attempt["attempt_id"]
+    after = daily_usage(record, PERMISSION_DAY)
+    if before != after:
+        raise ValueError("Permission recovery changed historical budget accounting")
+    record["permission_recovery_amendment"] = {
+        "utc_time": now_utc(),
+        "reason": "Five first-call HTTP 403 failures without generated learner replies",
+        "old_git_revision": old_revision, "new_git_revision": revision,
+        "original_trace_sha256": sha256(raw).hexdigest(),
+        "original_trace_backup": backup.name,
+        "attempts_at_amendment": len(all_attempts(record)),
+        "recovery_attempts": mapping,
+        "planning_usage_before": before, "planning_usage_after": after,
+        "protocol_unchanged": True,
+    }
+    record["git_revision"] = revision
+    check_record(record, data, protocol, revision, deps)
+    save_json(path, record)
+    return record
+
+
 def show_status(record, day):
     print("Session states:", dict(Counter(session_state(s) for s in record["sessions"])), flush=True)
     print("All-attempt usage:", observed_usage(all_attempts(record)), flush=True)
@@ -697,6 +806,8 @@ def main(*, protocol_version=1):
     mode.add_argument("--amend-connection-deferral", action="store_true",
                       help="Offline V2 network-retry scheduling amendment")
     mode.add_argument("--amend-hang-timeout", action="store_true", help="Offline V2 incident recovery and timeout amendment")
+    mode.add_argument("--amend-permission-recovery", action="store_true",
+                      help="Offline V2 five-session first-call HTTP 403 incident recovery")
     mode.add_argument("--export-review", action="store_true")
     parser.add_argument("--defer-connection-retries", action="store_true",
                         help="V2 live only: skip same-day pending network retries, keep them for later UTC days")
@@ -713,6 +824,8 @@ def main(*, protocol_version=1):
         parser.error("--finalize-partial requires --export-review")
     if any(n is not None and n < 0 for n in (args.other_tokens, args.other_requests, args.provider_tokens)):
         parser.error("Usage figures cannot be negative")
+    if args.amend_permission_recovery and not v2:
+        parser.error("Permission recovery amendment is V2-only")
     if args.amend_hang_timeout and not v2:
         parser.error("Hang timeout amendment is V2-only")
     if args.amend_connection_deferral and not v2:
@@ -740,7 +853,7 @@ def main(*, protocol_version=1):
     protocol = load_protocol(V2_PROTOCOL_PATH, protocol_version=2) if v2 else load_protocol()
     data = load_test()
     path = args.run_dir / "trace.json"
-    if not (args.live or args.status or args.export_review or args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout):
+    if not (args.live or args.status or args.export_review or args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout or args.amend_permission_recovery):
         print(f"Formal protocol V{protocol_version}: {protocol['status']}; {protocol['provider']}/{protocol['model']}")
         if v2:
             print("Diagnostic mode:", protocol["diagnostic_mode"])
@@ -762,7 +875,7 @@ def main(*, protocol_version=1):
     deps = dependency_snapshot()
     if not revision:
         parser.error("A Git checkout is required")
-    if args.live or args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout:
+    if args.live or args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout or args.amend_permission_recovery:
         dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
                                capture_output=True, text=True, check=True).stdout.strip()
         if dirty:
@@ -775,13 +888,14 @@ def main(*, protocol_version=1):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             parser.error("Another process is using this run directory")
-        if args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout:
+        if args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout or args.amend_permission_recovery:
             if not path.exists():
                 parser.error("No existing formal trace to amend")
             if (args.run_dir / "review_packet.json").exists() or (args.run_dir / "review_key_private.json").exists():
                 parser.error("Review export already exists; collection closed")
             try:
-                migration = (amend_hang_timeout if args.amend_hang_timeout else
+                migration = (amend_permission_recovery if args.amend_permission_recovery else
+                             amend_hang_timeout if args.amend_hang_timeout else
                              amend_connection_deferral if args.amend_connection_deferral else
                              amend_provider_quota if args.amend_provider_quota else
                              amend_quota_schedule if args.amend_quota else amend_daily_schedule)
