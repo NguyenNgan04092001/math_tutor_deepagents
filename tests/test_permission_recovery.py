@@ -20,10 +20,17 @@ class PermissionRecoveryTests(unittest.TestCase):
         self.day = formal.PERMISSION_DAY
         scenarios = {s["scenario_id"]: s for s in self.data["scenarios"]}
         for s in self.record["sessions"]:
-            if s["session_id"] not in formal.PERMISSION_SESSIONS:
-                continue
             config, learners = session_inputs(scenarios[s["scenario_id"]])
             fake = FakeSession(config, s["condition"])
+            if s["session_id"] not in formal.PERMISSION_SESSIONS:
+                earlier = "2026-12-20T10:00:00+00:00"
+                s["attempts"].append({
+                    "attempt_id": s["session_id"] + ":completed",
+                    "status": "completed", "started_at": earlier, "ended_at": earlier,
+                    "run_id": fake.run_id,
+                    "turns": [fake.chat(x) for x in learners], "error": None,
+                })
+                continue
             t = fake.chat(learners[0])
             t["reply"] = None
             t["turn_status"] = "failed"
@@ -107,6 +114,8 @@ class PermissionRecoveryTests(unittest.TestCase):
             formal.run_batch(amended, self.data, path, lambda _: None,
                              factory=factory, pause=lambda _: None,
                              clock=lambda: "2026-12-22T12:00:00+00:00")
+            self.assertGreater(sum(len(s["attempts"]) == 2 for s in amended["sessions"]
+                                   if s["session_id"] in formal.PERMISSION_SESSIONS), 0)
             for s in amended["sessions"]:
                 if s["session_id"] not in prior:
                     continue
