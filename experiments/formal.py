@@ -46,6 +46,10 @@ V2_REQUEST_TIMEOUT = 120.0
 HANG_SESSION_ID = "TEST-P01:wrong_cross"
 HANG_DAY = "2026-12-19"
 PERMISSION_DAY = "2026-12-21"
+FINAL_TIMEOUT_DAY = "2026-12-23"
+FINAL_TIMEOUT_SESSION = "TEST-R02:no_diagnosis"
+FINAL_TIMEOUT_PREVIOUS_REVISION = "3ea74455026eab6629302700e11c27b002f38aa8"
+FINAL_TIMEOUT_MARKER = "audited_second_attempt_first_call_timeout"
 PERMISSION_SESSIONS = frozenset({
     "TEST-C01:correct", "TEST-R02:wrong_same", "TEST-R02:no_diagnosis",
     "TEST-R02:correct", "TEST-R02:wrong_cross",
@@ -121,9 +125,27 @@ def check_record(record, data, protocol, revision, deps):
     scenarios = {s["scenario_id"]: s for s in data["scenarios"]}
     seen_runs = set()
     permission_audit = record.get("permission_recovery_amendment")
+    final_audit = record.get("final_timeout_recovery_amendment")
+    permission_revision = revision
+    if final_audit is not None:
+        if (protocol["schema_version"] != 2 or not permission_audit
+                or final_audit.get("old_git_revision") != FINAL_TIMEOUT_PREVIOUS_REVISION
+                or final_audit.get("new_git_revision") != revision
+                or revision == FINAL_TIMEOUT_PREVIOUS_REVISION
+                or final_audit.get("session_id") != FINAL_TIMEOUT_SESSION
+                or final_audit.get("protocol_unchanged") is not True
+                or final_audit.get("planning_usage_before") != final_audit.get("planning_usage_after")):
+            raise ValueError("Invalid final timeout incident audit")
+        permission_revision = final_audit["old_git_revision"]
+        target = next(s for s in record["sessions"] if s["session_id"] == FINAL_TIMEOUT_SESSION)
+        if (not approved_final_timeout(target, record)
+                or len(target["attempts"]) not in {2, 3}
+                or final_audit.get("attempts_at_amendment") != len(all_attempts(record)) - (len(target["attempts"]) - 2)
+                or (len(target["attempts"]) == 3 and target["attempts"][-1]["status"] == "retry_pending")):
+            raise ValueError("Invalid final timeout recovery attempt history")
     if permission_audit:
         if (protocol["schema_version"] != 2
-                or permission_audit.get("new_git_revision") != revision
+                or permission_audit.get("new_git_revision") != permission_revision
                 or set(permission_audit.get("recovery_attempts", {})) != PERMISSION_SESSIONS
                 or permission_audit.get("protocol_unchanged") is not True):
             raise ValueError("Invalid permission incident audit")
@@ -132,9 +154,10 @@ def check_record(record, data, protocol, revision, deps):
         if permission_audit and session["session_id"] in PERMISSION_SESSIONS:
             if (not attempts or not approved_permission(attempts[0], session["session_id"], record)):
                 raise ValueError("Missing or invalid permission recovery marker")
-        if len(attempts) > 1 + protocol["retry_max"]:
+        limit = 3 if approved_final_timeout(session, record) else 1 + protocol["retry_max"]
+        if len(attempts) > limit:
             raise ValueError("Too many attempts for session")
-        if len(attempts) == 2 and not (attempts[0]["status"] == "retry_pending" or approved_hang(attempts[0])
+        if len(attempts) >= 2 and not (attempts[0]["status"] == "retry_pending" or approved_hang(attempts[0])
                                        or approved_permission(attempts[0], session["session_id"], record)):
             raise ValueError("Retry without recorded eligible failure")
         for a in attempts:
@@ -148,6 +171,10 @@ def check_record(record, data, protocol, revision, deps):
                 if (protocol["schema_version"] != 2 or a is not attempts[0]
                         or not approved_permission(a, session["session_id"], record)):
                     raise ValueError("Invalid audited permission recovery")
+            if "final_timeout_recovery" in a:
+                if (len(attempts) < 2 or a is not attempts[1]
+                        or not approved_final_timeout(session, record)):
+                    raise ValueError("Invalid audited final timeout recovery")
             if a["run_id"] is not None:
                 if a["run_id"] in seen_runs or any(t["run_id"] != a["run_id"] for t in a["turns"]):
                     raise ValueError("Repeated run ID or mixed-run trace")
@@ -232,6 +259,41 @@ def approved_permission(attempt, session_id, record):
             and verified_permission_failure(attempt))
 
 
+def verified_final_timeout(attempt):
+    """Second attempt on the incident day; no response or generated tool call."""
+    turns = attempt.get("turns", [])
+    error = {"code": "agent_invoke_failed", "type": "APITimeoutError"}
+    if (attempt.get("status") != "tutor_failed" or len(turns) != 1
+            or attempt.get("error") != error
+            or (attempt.get("started_at") or "")[:10] != FINAL_TIMEOUT_DAY
+            or (attempt.get("ended_at") or "")[:10] != FINAL_TIMEOUT_DAY):
+        return False
+    turn = turns[0]
+    calls = (turn.get("model_trace") or {}).get("model_calls", [])
+    return (turn.get("turn") == 1 and turn.get("turn_status") == "failed"
+            and turn.get("reply") is None and turn.get("error") == error
+            and turn.get("memory_update", {}).get("status") == "skipped_tutor_failed"
+            and not turn.get("tool_events") and not turn.get("task_events")
+            and len(calls) == 1 and calls[0].get("agent_role") == "orchestrator"
+            and calls[0].get("status") == "error"
+            and calls[0].get("error_type") == "APITimeoutError"
+            and calls[0].get("status_code") is None
+            and not calls[0].get("generations"))
+
+
+def approved_final_timeout(session, record):
+    attempts = session["attempts"]
+    audit = record.get("final_timeout_recovery_amendment") or {}
+    return (session["session_id"] == FINAL_TIMEOUT_SESSION
+            and audit.get("session_id") == FINAL_TIMEOUT_SESSION
+            and len(attempts) in {2, 3}
+            and approved_permission(attempts[0], session["session_id"], record)
+            and attempts[1].get("final_timeout_recovery") == FINAL_TIMEOUT_MARKER
+            and audit.get("permission_attempt_id") == attempts[0]["attempt_id"]
+            and audit.get("timeout_attempt_id") == attempts[1]["attempt_id"]
+            and verified_final_timeout(attempts[1]))
+
+
 def session_state(session):
     if not session["attempts"]:
         return "not_started"
@@ -240,6 +302,10 @@ def session_state(session):
             or (last.get("permission_recovery") == "audited_first_call_permission_denied"
                 and verified_permission_failure(last)
                 and session["session_id"] in PERMISSION_SESSIONS)
+            or (session["session_id"] == FINAL_TIMEOUT_SESSION
+                and len(session["attempts"]) == 2
+                and last.get("final_timeout_recovery") == FINAL_TIMEOUT_MARKER
+                and verified_final_timeout(last))
             else last["status"])
 
 
@@ -407,6 +473,11 @@ def run_batch(record, data, path, progress, *, other_tokens=0, other_requests=0,
                 and not approved_permission(planned["attempts"][-1],
                                             planned["session_id"], record)):
             raise ValueError("Unapproved permission retry")
+        final_retry = (state == "retry_pending"
+                       and len(planned["attempts"]) == 2
+                       and approved_final_timeout(planned, record))
+        if state == "retry_pending" and len(planned["attempts"]) > p["retry_max"] and not final_retry:
+            raise ValueError("Retry exceeds the authorized attempt limit")
         same_day_hang = (state == "retry_pending" and approved_hang(planned["attempts"][-1])
                          and planned["attempts"][-1]["ended_at"][:10] == clock()[:10])
         if same_day_hang:
@@ -420,7 +491,9 @@ def run_batch(record, data, path, progress, *, other_tokens=0, other_requests=0,
                        and s["other_requests"] == other_requests for s in snapshots):
                 progress("Audited hang retry requires a refreshed provider quota snapshot today.")
                 break
-        if state == "retry_pending" and not same_day_hang and planned["attempts"][-1]["ended_at"][:10] >= clock()[:10]:
+        if (state == "retry_pending" and not same_day_hang
+                and not (final_retry and planned["attempts"][-1]["ended_at"][:10] == clock()[:10])
+                and planned["attempts"][-1]["ended_at"][:10] >= clock()[:10]):
             previous = planned["attempts"][-1]
             timestamp = clock()
             if (defer_connection_retries and previous["ended_at"][:10] == timestamp[:10]
@@ -800,6 +873,60 @@ def amend_permission_recovery(path, data, protocol, revision, deps):
     return record
 
 
+def amend_final_timeout_recovery(path, data, protocol, revision, deps):
+    """One final infrastructure-only retry of the remaining baseline, retaining both failures."""
+    raw = path.read_bytes()
+    record = json.loads(raw)
+    if protocol["status"] != "frozen" or protocol["schema_version"] != 2:
+        raise ValueError("Final timeout recovery is V2-only")
+    if record.get("final_timeout_recovery_amendment"):
+        check_record(record, data, protocol, revision, deps)
+        return record
+    if (record["git_revision"] != FINAL_TIMEOUT_PREVIOUS_REVISION
+            or revision == FINAL_TIMEOUT_PREVIOUS_REVISION):
+        raise ValueError("Final timeout recovery requires the designated prior and new revisions")
+    check_record(record, data, protocol, FINAL_TIMEOUT_PREVIOUS_REVISION, deps)
+    if any(a["status"] == "running" for a in all_attempts(record)):
+        raise ValueError("Cannot amend while an attempt is recorded as running")
+    counts = Counter(session_state(s) for s in record["sessions"])
+    if counts != {"completed": 22, "assessment_incomplete": 1, "tutor_failed": 1}:
+        raise ValueError("Unexpected final collection state")
+    target = next(s for s in record["sessions"] if s["session_id"] == FINAL_TIMEOUT_SESSION)
+    attempts = target["attempts"]
+    if (len(attempts) != 2 or not approved_permission(attempts[0], target["session_id"], record)
+            or not verified_final_timeout(attempts[1])):
+        raise ValueError("Final retry requires the verified first-call 403 and timeout with no replies")
+    before = daily_usage(record, FINAL_TIMEOUT_DAY)
+    backup = path.with_name("trace.before_final_timeout_recovery_amendment.json")
+    attempts[1]["final_timeout_recovery"] = FINAL_TIMEOUT_MARKER
+    after = daily_usage(record, FINAL_TIMEOUT_DAY)
+    if before != after:
+        raise ValueError("Final timeout recovery changed historical budget accounting")
+    record["final_timeout_recovery_amendment"] = {
+        "utc_time": now_utc(),
+        "reason": "Last baseline: first-call HTTP 403 then first-call API timeout, neither generated a learner reply",
+        "session_id": FINAL_TIMEOUT_SESSION,
+        "permission_attempt_id": attempts[0]["attempt_id"],
+        "timeout_attempt_id": attempts[1]["attempt_id"],
+        "old_git_revision": FINAL_TIMEOUT_PREVIOUS_REVISION, "new_git_revision": revision,
+        "original_trace_sha256": sha256(raw).hexdigest(),
+        "original_trace_backup": backup.name,
+        "attempts_at_amendment": len(all_attempts(record)),
+        "planning_usage_before": before, "planning_usage_after": after,
+        "protocol_unchanged": True,
+    }
+    record["git_revision"] = revision
+    check_record(record, data, protocol, revision, deps)
+    if backup.exists():
+        if backup.read_bytes() != raw:
+            raise ValueError("Original final timeout trace backup differs; refusing overwrite")
+    else:
+        with backup.open("xb") as file:
+            file.write(raw)
+    save_json(path, record)
+    return record
+
+
 def show_status(record, day):
     print("Session states:", dict(Counter(session_state(s) for s in record["sessions"])), flush=True)
     print("All-attempt usage:", observed_usage(all_attempts(record)), flush=True)
@@ -823,6 +950,8 @@ def main(*, protocol_version=1):
     mode.add_argument("--amend-hang-timeout", action="store_true", help="Offline V2 incident recovery and timeout amendment")
     mode.add_argument("--amend-permission-recovery", action="store_true",
                       help="Offline V2 five-session first-call HTTP 403 incident recovery")
+    mode.add_argument("--amend-final-timeout-recovery", action="store_true",
+                      help="Offline V2 single final baseline first-call timeout recovery")
     mode.add_argument("--export-review", action="store_true")
     parser.add_argument("--defer-connection-retries", action="store_true",
                         help="V2 live only: skip same-day pending network retries, keep them for later UTC days")
@@ -839,6 +968,8 @@ def main(*, protocol_version=1):
         parser.error("--finalize-partial requires --export-review")
     if any(n is not None and n < 0 for n in (args.other_tokens, args.other_requests, args.provider_tokens)):
         parser.error("Usage figures cannot be negative")
+    if args.amend_final_timeout_recovery and not v2:
+        parser.error("Final timeout recovery amendment is V2-only")
     if args.amend_permission_recovery and not v2:
         parser.error("Permission recovery amendment is V2-only")
     if args.amend_hang_timeout and not v2:
@@ -868,7 +999,7 @@ def main(*, protocol_version=1):
     protocol = load_protocol(V2_PROTOCOL_PATH, protocol_version=2) if v2 else load_protocol()
     data = load_test()
     path = args.run_dir / "trace.json"
-    if not (args.live or args.status or args.export_review or args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout or args.amend_permission_recovery):
+    if not (args.live or args.status or args.export_review or args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout or args.amend_permission_recovery or args.amend_final_timeout_recovery):
         print(f"Formal protocol V{protocol_version}: {protocol['status']}; {protocol['provider']}/{protocol['model']}")
         if v2:
             print("Diagnostic mode:", protocol["diagnostic_mode"])
@@ -890,7 +1021,7 @@ def main(*, protocol_version=1):
     deps = dependency_snapshot()
     if not revision:
         parser.error("A Git checkout is required")
-    if args.live or args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout or args.amend_permission_recovery:
+    if args.live or args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout or args.amend_permission_recovery or args.amend_final_timeout_recovery:
         dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
                                capture_output=True, text=True, check=True).stdout.strip()
         if dirty:
@@ -903,13 +1034,14 @@ def main(*, protocol_version=1):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             parser.error("Another process is using this run directory")
-        if args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout or args.amend_permission_recovery:
+        if args.amend_schedule or args.amend_quota or args.amend_provider_quota or args.amend_connection_deferral or args.amend_hang_timeout or args.amend_permission_recovery or args.amend_final_timeout_recovery:
             if not path.exists():
                 parser.error("No existing formal trace to amend")
             if (args.run_dir / "review_packet.json").exists() or (args.run_dir / "review_key_private.json").exists():
                 parser.error("Review export already exists; collection closed")
             try:
-                migration = (amend_permission_recovery if args.amend_permission_recovery else
+                migration = (amend_final_timeout_recovery if args.amend_final_timeout_recovery else
+                             amend_permission_recovery if args.amend_permission_recovery else
                              amend_hang_timeout if args.amend_hang_timeout else
                              amend_connection_deferral if args.amend_connection_deferral else
                              amend_provider_quota if args.amend_provider_quota else

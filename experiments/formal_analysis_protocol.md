@@ -199,3 +199,28 @@ post-freeze deviations. Dataset, model, prompts, sampling, final token cap,
 pacing, memory rules, metrics, and first-completed-attempt selection remain
 unchanged. This is not an independent replication or evidence of improved
 pedagogical quality.
+
+## V2 permission incident and final baseline recovery (2026-12-21 to 23)
+
+On 21 December five sessions received HTTP 403 at the first orchestrator
+call without producing a learner reply. An audited post-freeze amendment
+authorized one fresh retry of each incident, retaining all original
+attempts. Four completed; the remaining baseline TEST-R02:no_diagnosis
+then experienced a first-call APITimeoutError on 23 December, again before
+a learner reply was produced. At this point 22 of 24 sessions were
+complete, one had an invalid memory assessment, and one had failed
+technically. Before manual pedagogical scoring, the operator approved
+one final fresh baseline attempt, including the same-day option under
+unchanged quota guards. Its eligibility is limited to these specific
+recorded infrastructure failures with no generated outputs. This
+exceeds the ordinary single-retry limit and is a post-freeze deviation,
+not part of the original protocol. Preserve both failed attempts,
+the additional attempt (whatever its outcome), the immutable backup,
+and revision/audit chain. No additional attempt may follow. The invalid
+assessment is not retried. Dataset, experimental treatments, model,
+prompts, memory rules, metrics and first-completed-attempt selection
+remain unchanged. Report the exact realized coverage and all-attempt
+failures, distinguish technical missingness from invalid assessment,
+and acknowledge the asymmetric retries and day/provider variability.
+A successful retry improves coverage but does not establish unbiased
+estimates or learning effectiveness.
