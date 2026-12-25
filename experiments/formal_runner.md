@@ -258,3 +258,33 @@ planning limits and 45k/24 per-session reserve. The snapshot cannot reduce
 the remaining local reserve. Only the audited incident may retry on the
 same day; other transient failures retain the previous later-day rule.
 If the day changes, use the normal next-day command with outside usage.
+
+## V2 permission incident and final baseline recovery (2026-12-21 to 23)
+
+Five first-turn orchestrator HTTP 403 failures on 21 December had no
+generated replies. The offline permission-recovery amendment retained
+the original attempts and authorized one independent retry for each.
+Four of these retries completed. TEST-R02:no_diagnosis then failed at
+the first orchestrator call with APITimeoutError on 23 December, again
+without a generated reply.
+
+After pulling the final recovery revision, run the offline tests, then:
+
+`python -m experiments.formal_v2 --amend-final-timeout-recovery`
+
+It validates the exact previous revision, unchanged dependencies and
+frozen protocol, both first-call failures and the collection state
+(22 complete, one assessment-incomplete, one tutor-failed). A byte-for-byte
+backup is saved as trace.before_final_timeout_recovery_amendment.json;
+the audit retains both IDs, original revision chain and unchanged
+planning usage. Only the baseline becomes retry-pending. The invalid
+assessment in TEST-R01:wrong_cross remains untouched.
+
+With Free Plan active, checked connectivity and sufficient quota, use
+the regular V2 live command with actual outside usage or a fresh provider
+snapshot. This particular final retry is eligible the same UTC day;
+budget, pacing, 120-second request timeout and the first-completed-attempt
+selection rule remain unchanged. The third attempt starts at turn 1
+with a new run ID. No fourth attempt is authorized, even on failure.
+Do not start a new run directory or remove the checkpoint. Do not retry
+a session based on pedagogical content or failed assessment output.
